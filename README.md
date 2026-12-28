@@ -1,7 +1,8 @@
 # Aether for LegacyEX
 
 An early, unofficial fan port of [The Aether](https://github.com/The-Aether-Team/The-Aether) to
-[LegacyEX](https://github.com/Xymifun/LegacyEX-PC) on Windows. It adds a fourth world of floating islands.
+[LegacyEX](https://github.com/Xymifun/LegacyEX-PC) on Windows. It adds a fourth world of floating islands, with
+its own animals, tools and recipes.
 
 ![The Aether portal on an island](screenshot.png)
 
@@ -33,38 +34,48 @@ Build a glowstone frame shaped like a Nether portal, use a water bucket inside i
 
 ## What works
 
-- The portal: works like a Nether portal, for players and items
-- Floating islands, made with the terrain formula of The Aether for 1.21.1
+- The portal: works like a Nether portal, for players, animals and items
+- Floating islands, made with the terrain formula of The Aether for 1.21.1, under a lilac sky
+- Falling off an island drops you back into the Overworld
 - Aether grass and dirt, holystone, icestone, quicksoil
-- Ambrosium, zanite and gravitite ore
-- Skyroot, golden oak and crystal trees, saplings, flowers
+- Skyroot, golden oak and crystal trees, saplings, flowers, berry bushes, golden amber
 - Cold, blue and golden clouds, waterfalls and lakes
+- Ambrosium, zanite and gravitite ore
+- Survival: planks, sticks, torches, recipes, and swords, pickaxes, axes, shovels and hoes of skyroot, holystone, zanite
+  and gravitite
+
+### Animals
+
+All of them follow blue berries and breed with them. Each has a spawn egg in Creative.
+
+- **Phyg** and **flying cow**: they glide. Put a saddle on one and hold jump to fly. Flying cows give milk.
+- **Sheepuff**: puffs up after eating Aether grass twice, then floats down and gives more wool.
+- **Aerbunny**: right-click it to wear it on your head. You fall slowly, and holding jump makes small hops in the air.
 
 ## What is missing
 
-- Aether mobs, dungeons and bosses
-- Tools, armour and recipes
-- Berry bushes, golden amber and the biggest clouds
-- The Aether's own sky colours
-- Falling back into the Overworld: for now, falling off an island kills you
+- The moa, the Aether's monsters, dungeons and bosses
+- The Altar: for now a furnace turns gravitite ore into enchanted gravitite
+- Armour, accessories and the biggest clouds
 - In split screen, one player cannot be in the End while another is in the Aether
 
 ## Which game version
 
 | Aether | LegacyEX |
 |---|---|
-| 0.3, 0.3.1 | The `v0.1.2` release as updated on 27 December 2026 (content version `27f5a6a254fd9736`) |
+| 0.3, 0.3.1, 0.8 | The [`v0.1.2` release of 6finality/LegacyEX](https://github.com/6finality/LegacyEX/releases/tag/v0.1.2), exported 27 December 2026 (build `d7890ed5776b`) |
 
-The DLL only loads in the game version it was built for. After a game update it may need building again.
+You can find your build in the game's `BUILD.txt`. The DLL only loads in the game version it was built for, and other
+builds of LegacyEX have not been tested. After a game update it may need building again.
 
 ## Building
 
 You need the Android NDK's clang, a MinGW-w64 GCC, and the LegacyEX source and native SDK of the exact game version.
-Version 0.3.1 was built from LegacyEX commit `b58942f`. The variables are explained at the top of [build.sh](build.sh).
+Version 0.8 was built from LegacyEX commit `b58942f`. The variables are explained at the top of [build.sh](build.sh).
 
 ## Credits and license
 
-The Aether was made by The Aether Team. The terrain, generation and block settings here follow the source code of their
+The Aether was made by The Aether Team. The terrain, generation, blocks, tools, recipes and animals here follow the source code of their
 1.21.1 version, which is under the [LGPL-3.0](LICENSE-AETHER-CODE.txt). This port is under the [GPL-3.0](LICENSE).
 
 None of their textures, models or sounds are used. The textures here are simple placeholders made for this port.

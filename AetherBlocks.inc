@@ -6,13 +6,20 @@ Block *s_coldCloud, *s_blueCloud, *s_goldenCloud;
 Block *s_skyrootLog, *s_goldenLog;
 Block *s_skyrootLeaves, *s_goldenLeaves, *s_crystalLeaves, *s_fruitLeaves;
 Block *s_purpleFlower, *s_whiteFlower, *s_skyrootSapling, *s_goldenSapling;
-Item *s_ambrosiumShard, *s_zaniteGemstone;
+Block *s_planks, *s_bricks, *s_zaniteBlock, *s_enchantedGravitite, *s_torch, *s_berryBush, *s_berryStem;
+Item *s_ambrosiumShard, *s_zaniteGemstone, *s_skyrootStick, *s_goldenAmber, *s_blueBerry;
 
 std::map<std::string, std::wstring> s_blockSprites, s_itemSprites;
 const std::wstring& Sprite(const char* name) { return s_blockSprites[name]; }
 
 bool IsSoil(Block* block) { return block == s_grass || block == s_dirt; }
 bool IsHolystone(Block* block) { return block == s_holystone; }
+bool UsedSkyrootPickaxe(not_null_ptr<ItemInstance> tool); // these two are in AetherTools.inc
+bool UsedAmberAxe(not_null_ptr<ItemInstance> tool);
+int Enchanted(not_null_ptr<ItemInstance> tool, Enchantment* with)
+{
+    return EnchantmentHelper::getItemEnchantmentLevel(with, tool);
+}
 
 class PlainBlock : public Block
 {
@@ -79,6 +86,16 @@ public:
         Block::spawnResources(level, pos, state, chance, lootBonus);
         if (m_drop != 0)
             popExperience(level, pos, m_minXp + level->mRandom->nextInt(m_maxXp - m_minXp + 1));
+    }
+    // shortcut: skyroot tools double only what cannot be put back and mined again; the Aether marks blocks as natural.
+    virtual void playerDestroy(Level* level, boost::shared_ptr<Player> player, const BlockPos& pos, const BlockState* state,
+                               boost::shared_ptr<BlockEntity> blockEntity, not_null_ptr<ItemInstance> tool)
+    {
+        const bool twice = this == s_ambrosiumOre && UsedSkyrootPickaxe(tool);
+        const int fortune = Enchanted(tool, Enchantments::BLOCK_FORTUNE);
+        OreBlock::playerDestroy(level, player, pos, state, blockEntity, tool);
+        if (twice)
+            Block::spawnResources(level, pos, state, 1.0f, fortune);
     }
 
 private:
@@ -148,6 +165,16 @@ public:
     }
     virtual Direction::Axis* getAxis(const BlockState* state) { return state->getValue(gRotatedPillarBlockAxisProperty); }
     virtual Item* getResource(const BlockState*, Random*, int) { return Item::byBlock(s_skyrootLog); }
+    virtual void playerDestroy(Level* level, boost::shared_ptr<Player> player, const BlockPos& pos, const BlockState* state,
+                               boost::shared_ptr<BlockEntity> blockEntity, not_null_ptr<ItemInstance> tool)
+    {
+        int amber = this == s_goldenLog && UsedAmberAxe(tool) ? 1 + level->mRandom->nextInt(2) : 0;
+        const int bonus = level->mRandom->nextInt(Enchanted(tool, Enchantments::BLOCK_FORTUNE) + 2) - 1;
+        RotatedPillarBlock::playerDestroy(level, player, pos, state, blockEntity, tool);
+        if (amber > 0 && !level->mIsClientSide)
+            popResource(level, pos, not_null_ptr<ItemInstance>(
+                                        new ItemInstance(s_goldenAmber, amber * (bonus > 0 ? bonus + 1 : 1))));
+    }
     virtual void registerIcons(IconRegister* icons)
     {
         mIcon = icons->registerIcon(getIconName());
@@ -320,6 +347,70 @@ private:
     bool m_golden;
 };
 
+// Picked, a berry bush leaves its stem, which grows new berries.
+class BerryBush : public AetherPlant
+{
+public:
+    BerryBush() : AetherPlant("berry_bush") { setDestroyTime(0.2f); }
+    virtual EBlockRenderShape getRenderShape(const BlockState*) { return BLOCK_RENDER_MODEL; }
+    virtual const AABB* getShape(const BlockState*, LevelSource*, const BlockPos&) { return FULL_BLOCK_SHAPE; }
+    virtual const AABB* getClipAABB(const BlockState*, LevelSource*, const BlockPos&) { return FULL_BLOCK_SHAPE; }
+    virtual Item* getResource(const BlockState*, Random*, int) { return s_blueBerry; }
+    virtual int getResourceCountForLootBonus(int fortune, Random* random)
+    {
+        return 1 + random->nextInt(3) + random->nextInt(fortune + 1);
+    }
+    virtual void playerDestroy(Level* level, boost::shared_ptr<Player> player, const BlockPos& pos, const BlockState* state,
+                               boost::shared_ptr<BlockEntity> blockEntity, not_null_ptr<ItemInstance> tool)
+    {
+        const bool silk = Enchanted(tool, Enchantments::SILK_TOUCH) > 0;
+        if (silk && !level->mIsClientSide)
+            popResource(level, pos, not_null_ptr<ItemInstance>(new ItemInstance(Item::byBlock(this))));
+        else
+            AetherPlant::playerDestroy(level, player, pos, state, blockEntity, tool);
+        if (!silk && !level->mIsClientSide)
+            level->setBlockAndUpdate(pos, s_berryStem->defaultBlockState());
+    }
+};
+
+class BerryStem : public AetherPlant, public BonemealableBlock
+{
+public:
+    BerryStem() : AetherPlant("berry_bush_stem") { setDestroyTime(0.2f); }
+    virtual void tick(Level* level, const BlockPos& pos, const BlockState* state, Random* random)
+    {
+        Bush::tick(level, pos, state, random);
+        if (!level->mIsClientSide && level->getBlock(pos) == this && level->getRawBrightness(pos.above()) >= 9
+            && random->nextInt(60) == 0)
+            level->setBlockAndUpdate(pos, s_berryBush->defaultBlockState());
+    }
+    virtual bool isValidBonemealTarget(Level*, const BlockPos&, const BlockState*, bool) { return true; }
+    virtual bool isBonemealSuccess(Level*, Random* random, const BlockPos&, const BlockState*)
+    {
+        return random->nextFloat() <= 0.45f;
+    }
+    virtual void performBonemeal(Level* level, Random*, const BlockPos& pos, const BlockState*)
+    {
+        level->setBlockAndUpdate(pos, s_berryBush->defaultBlockState());
+    }
+};
+
+class AetherTorch : public TorchBlock
+{
+public:
+    AetherTorch() : m_item(s_itemSprites["ambrosium_torch"])
+    {
+        setIconName(Sprite("ambrosium_torch"));
+        setDestroyTime(0.0f);
+        setLightEmission(0.9375f);
+        setSoundType(SoundType::WOOD);
+    }
+    virtual std::wstring getTileItemIconName() { return m_item; }
+
+private:
+    std::wstring m_item;
+};
+
 // Grass, flowers and saplings of the game's own grow on the Aether's soil too.
 bool (*s_mayPlaceOn)(Bush*, Level*, const BlockPos&, const BlockState*);
 bool MayPlaceOn(Bush* self, Level* level, const BlockPos& pos, const BlockState* state)
@@ -331,9 +422,9 @@ bool (*s_canMine)(PickaxeItem*, const BlockState*);
 bool CanMine(PickaxeItem* self, const BlockState* state)
 {
     Block* block = state->getBlock();
-    if (block == s_gravititeOre)
+    if (block == s_gravititeOre || block == s_enchantedGravitite)
         return self->mTier->getLevel() >= 2;
-    if (block == s_zaniteOre || block == s_icestone)
+    if (block == s_zaniteOre || block == s_icestone || block == s_zaniteBlock)
         return self->mTier->getLevel() >= 1;
     return s_canMine(self, state);
 }
@@ -371,6 +462,28 @@ void* MakeGoldenSapling(int) { return s_goldenSapling = new AetherSapling("golde
 void* MakeShard(int) { return s_ambrosiumShard = (new Item())->setIconName(s_itemSprites["ambrosium_shard"]); }
 void* MakeGemstone(int) { return s_zaniteGemstone = (new Item())->setIconName(s_itemSprites["zanite_gemstone"]); }
 
+void* MakePlanks(int) { return s_planks = new PlainBlock(Material::WOOD, "skyroot_planks", 2.0f, SoundType::WOOD); }
+void* MakeBricks(int) { return s_bricks = new PlainBlock(Material::STONE, "holystone_bricks", 2.0f, SoundType::STONE); }
+void* MakeZaniteBlock(int)
+{
+    return s_zaniteBlock = new PlainBlock(Material::METAL, "zanite_block", 5.0f, SoundType::METAL);
+}
+void* MakeEnchantedGravitite(int)
+{
+    return s_enchantedGravitite = new PlainBlock(Material::METAL, "enchanted_gravitite", 5.0f, SoundType::METAL);
+}
+void* MakeTorch(int) { return s_torch = new AetherTorch(); }
+void* MakeBerryBush(int) { return s_berryBush = new BerryBush(); }
+void* MakeBerryStem(int) { return s_berryStem = new BerryStem(); }
+void* MakeStick(int) { return s_skyrootStick = (new Item())->setIconName(s_itemSprites["skyroot_stick"]); }
+void* MakeAmber(int) { return s_goldenAmber = (new Item())->setIconName(s_itemSprites["golden_amber"]); }
+void* MakeBerry(int)
+{
+    FoodItem* berry = new FoodItem(2, 0.3f, false);
+    berry->setIsFastFood();
+    return s_blueBerry = berry->setIconName(s_itemSprites["blue_berry"]);
+}
+
 void RegisterContent(const PcNativeRegister* reg)
 {
     static const char* const blockTextures[] = {
@@ -378,9 +491,13 @@ void RegisterContent(const PcNativeRegister* reg)
         "icestone",         "ambrosium_ore",     "zanite_ore",         "gravitite_ore",   "cold_aercloud",
         "blue_aercloud",    "golden_aercloud",   "skyroot_log",        "skyroot_log_top", "golden_oak_log",
         "skyroot_leaves",   "golden_oak_leaves", "crystal_leaves",     "crystal_fruit_leaves",
-        "purple_flower",    "white_flower",      "skyroot_sapling",    "golden_oak_sapling"};
+        "purple_flower",    "white_flower",      "skyroot_sapling",    "golden_oak_sapling",
+        "skyroot_planks",   "holystone_bricks",  "zanite_block",       "enchanted_gravitite",
+        "ambrosium_torch",  "berry_bush",        "berry_bush_stem"};
     static const char* const itemTextures[] = {"purple_flower",      "white_flower",    "skyroot_sapling",
-                                               "golden_oak_sapling", "ambrosium_shard", "zanite_gemstone"};
+                                               "golden_oak_sapling", "ambrosium_shard", "zanite_gemstone",
+                                               "ambrosium_torch",    "berry_bush_stem", "skyroot_stick",
+                                               "golden_amber",       "blue_berry"};
     for (size_t i = 0; i < sizeof(blockTextures) / sizeof(blockTextures[0]); ++i)
         s_blockSprites[blockTextures[i]] = reg->addTexture(PC_NATIVE_ATLAS_BLOCKS, blockTextures[i]);
     for (size_t i = 0; i < sizeof(itemTextures) / sizeof(itemTextures[0]); ++i)
@@ -413,9 +530,20 @@ void RegisterContent(const PcNativeRegister* reg)
         {"white_flower", "White Flower", PC_NATIVE_TAB_DECORATION, MakeWhiteFlower},
         {"skyroot_sapling", "Skyroot Sapling", PC_NATIVE_TAB_DECORATION, MakeSkyrootSapling},
         {"golden_oak_sapling", "Golden Oak Sapling", PC_NATIVE_TAB_DECORATION, MakeGoldenSapling},
+        // new ones go last: worlds remember the order
+        {"skyroot_planks", "Skyroot Planks", PC_NATIVE_TAB_BUILDING, MakePlanks},
+        {"holystone_bricks", "Holystone Bricks", PC_NATIVE_TAB_BUILDING, MakeBricks},
+        {"zanite_block", "Block of Zanite", PC_NATIVE_TAB_BUILDING, MakeZaniteBlock},
+        {"enchanted_gravitite", "Enchanted Gravitite", PC_NATIVE_TAB_BUILDING, MakeEnchantedGravitite},
+        {"ambrosium_torch", "Ambrosium Torch", PC_NATIVE_TAB_DECORATION, MakeTorch},
+        {"berry_bush", "Berry Bush", PC_NATIVE_TAB_DECORATION, MakeBerryBush},
+        {"berry_bush_stem", "Berry Bush Stem", PC_NATIVE_TAB_DECORATION, MakeBerryStem},
     };
     for (size_t i = 0; i < sizeof(blocks) / sizeof(blocks[0]); ++i)
         reg->addBlock(blocks[i].name, blocks[i].label, blocks[i].tab, blocks[i].make);
     reg->addItem("ambrosium_shard", "Ambrosium Shard", PC_NATIVE_TAB_MATERIALS, MakeShard);
     reg->addItem("zanite_gemstone", "Zanite Gemstone", PC_NATIVE_TAB_MATERIALS, MakeGemstone);
+    reg->addItem("skyroot_stick", "Skyroot Stick", PC_NATIVE_TAB_MATERIALS, MakeStick);
+    reg->addItem("golden_amber", "Golden Amber", PC_NATIVE_TAB_MATERIALS, MakeAmber);
+    reg->addItem("blue_berry", "Blue Berry", PC_NATIVE_TAB_FOOD, MakeBerry);
 }

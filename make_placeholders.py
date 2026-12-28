@@ -7,10 +7,10 @@ def save(name, px):
     path = os.path.join(HERE, name + '.png')
     if os.path.exists(path):
         return
-    raw = b''.join(b'\0' + b''.join(bytes(px[y][x]) for x in range(N)) for y in range(N))
+    raw = b''.join(b'\0' + b''.join(bytes(p) for p in row) for row in px)
     chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
     with open(path, 'wb') as f:
-        f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', N, N, 8, 6, 0, 0, 0))
+        f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', len(px[0]), len(px), 8, 6, 0, 0, 0))
                 + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
 
 def noise(name, colours, alpha=255):
@@ -82,6 +82,130 @@ save('ambrosium_shard', sprite(['', '', '', '         oo', '        ohlo', '    
                                 '    olmdo', '    omdo', '     oo'],
                                {'o': (140, 100, 20, 255), 'h': (255, 250, 200, 255), 'l': (255, 232, 110, 255),
                                 'm': (248, 208, 60, 255), 'd': (215, 165, 40, 255)}))
+
+WOOD = [(158, 146, 104), (148, 136, 96), (168, 156, 112)]
+planks = noise('planks', WOOD)
+bricks = noise('bricks', STONE)
+for y in range(N):
+    for x in range(N):
+        if y % 4 == 3:
+            planks[y][x] = (112, 102, 70, 255)
+        if y % 8 == 7 or (x + y // 8 * 8) % 16 == 15:
+            bricks[y][x] = (128, 132, 126, 255)
+save('skyroot_planks', planks)
+save('holystone_bricks', bricks)
+def metal(name, light, mid, dark):
+    save(name, [[((light if 0 in (x, y) else dark if 15 in (x, y) else mid if (x + y) % 5 else light) + (255,))
+                 for x in range(N)] for y in range(N)])
+metal('zanite_block', (190, 135, 245), (150, 90, 220), (95, 45, 165))
+metal('enchanted_gravitite', (250, 165, 210), (228, 110, 170), (165, 55, 115))
+bush = noise('bush', [(110, 175, 95), (96, 158, 82), (126, 192, 108)])
+save('berry_bush', spots('berries', bush, [(70, 90, 210), (100, 125, 235)], 6))
+save('berry_bush_stem', sprite(['', '', '', '', '', '    l      l', '    ll   lll', '     ww  wl', '  l   w ww', '  llw wwww  l', '    wwwww ll',
+                                '      www ww', '      wwww', '      www', '      ww', '      ww'],
+                               {'w': (120, 104, 70, 255), 'l': (110, 175, 95, 255)}))
+save('ambrosium_torch', sprite([''] * 6 + ['       aa', '       bb'] + ['       wv'] * 8,
+                               {'a': (255, 250, 200, 255), 'b': (250, 215, 80, 255), 'w': (158, 146, 104, 255),
+                                'v': (120, 108, 74, 255)}))
+STICK = {'w': (158, 146, 104, 255), 'v': (104, 92, 60, 255)}
+save('skyroot_stick', sprite(['', '', '            wv', '           wwv', '          wwv', '         wwv', '        wwv', '       wwv',
+                              '      wwv', '     wwv', '    wwv', '   wwv', '  wwv', '  vv'], STICK))
+save('golden_amber', sprite(['', '', '', '      ooo', '     ohlmo', '    ohllmmo', '    ohlllmo', '    ollllmo', '    ollmmdo',
+                             '     ommdo', '      ooo'],
+                            {'o': (130, 75, 15, 255), 'h': (255, 240, 170, 255), 'l': (250, 195, 70, 255),
+                             'm': (235, 160, 40, 255), 'd': (195, 115, 25, 255)}))
+save('blue_berry', sprite(['', '', '', '        gg', '       gg', '     ooooo', '    ohllllo', '    ohllllo', '    olllldo', '    olllddo',
+                           '     ooooo'],
+                          {'o': (30, 40, 110, 255), 'h': (190, 205, 255, 255), 'l': (85, 110, 225, 255),
+                           'd': (60, 78, 180, 255), 'g': (96, 150, 70, 255)}))
+TOOLS = {
+    'sword': ['', '            ooo', '           ohlo', '          ohlo', '         ohlo', '        ohlo', '       ohlo', '  oo  ohlo',
+              '  odoohlo', '   odolo', '    odo', '   wvodo', '  wv  oo', ' wv', ' v'],
+    'shovel': ['', '          ooo', '         ohllo', '        ohlllo', '        olllmo', '        wlmmo', '       wvooo', '      wwv',
+               '     wwv', '    wwv', '   wwv', '  wwv', '  vv'],
+    'pickaxe': ['', '    ooooo', '   ohllllo w', '    oooollowv', '        ollo', '         wllo', '        wwvolo', '       wwv olo',
+                '      wwv  olo', '     wwv   olo', '    wwv    omo', '   wwv      o', '  wwv', '  vv'],
+    'axe': ['', '        ooo', '       ohllo', '      ohllllo', '      ollllwv', '      ollowwvo', '       oowwvmo', '       wwvoo',
+            '      wwv', '     wwv', '    wwv', '   wwv', '  wwv', '  vv'],
+    'hoe': ['', '      oooo', '     ohlllo', '      ooollowv', '         olwv', '         wwv', '        wwv', '       wwv',
+            '      wwv', '     wwv', '    wwv', '   wwv', '  wwv', '  vv'],
+}
+for name, o, h, l, m in (('skyroot', (82, 72, 46), (200, 188, 140), (168, 156, 112), (140, 128, 90)),
+                         ('holystone', (88, 92, 88), (215, 218, 212), (176, 180, 174), (145, 150, 144)),
+                         ('zanite', (60, 25, 110), (225, 195, 255), (165, 105, 235), (120, 60, 200)),
+                         ('gravitite', (110, 30, 72), (255, 205, 230), (235, 120, 180), (205, 70, 140))):
+    colours = dict(STICK, o=o + (255,), h=h + (255,), l=l + (255,), m=m + (255,), d=m + (255,))
+    for tool, rows in TOOLS.items():
+        save(name + '_' + tool, sprite(rows, colours))
+
+# The phyg: its picture is laid out as the pig's (64 x 32).
+def sheet(name, boxes):
+    r, px = random.Random(name), [[(0, 0, 0, 0)] * 64 for _ in range(32)]
+    for x0, y0, w, h, shades in boxes:
+        for y in range(y0, y0 + h):
+            for x in range(x0, x0 + w):
+                px[y][x] = r.choice(shades) + (255,)
+    return px
+PINK, HOOF = [(244, 178, 190), (238, 168, 182), (250, 190, 200)], [(150, 110, 100), (140, 100, 92)]
+phyg = sheet('phyg', [(8, 0, 16, 8, PINK), (0, 8, 32, 8, PINK), (28, 8, 36, 24, PINK), (0, 16, 16, 8, PINK),
+                      (0, 24, 16, 2, HOOF), (16, 16, 10, 4, [(222, 130, 146), (214, 122, 140)])])
+for x, c in ((8, (255, 255, 255)), (9, (40, 60, 130)), (14, (40, 60, 130)), (15, (255, 255, 255))):
+    phyg[11][x] = c + (255,)
+phyg[18][18] = phyg[18][21] = (120, 60, 75, 255)
+save('phyg', phyg)
+FEATHER = [(250, 250, 252), (236, 240, 248), (244, 246, 250)]
+wings = sheet('wings', [(0, 0, 40, 24, FEATHER)])
+for y in range(8, 24):
+    for x in range(40):
+        if (y + x // 2) % 4 == 0:
+            wings[y][x] = (206, 214, 232, 255)
+save('phyg_wings', wings)
+save('flying_cow_wings', wings)
+save('phyg_spawn_egg', sprite(['', '       oo', '      oppo', '     oppppo', '     owpppo', '    oppppwpo', '    oppppppo',
+                               '   oppwppppwo', '   oppppppppo', '   opppwppppo', '   owppppppwo', '    oppppppo', '     oppwpo',
+                               '      oooo'],
+                              {'o': (150, 80, 100, 255), 'p': (244, 178, 190, 255), 'w': (250, 250, 252, 255)}))
+
+COW = [(226, 226, 232), (214, 214, 222), (236, 236, 240), (176, 180, 194)]
+cow = sheet('flying_cow', [(6, 0, 16, 6, COW), (0, 6, 28, 8, COW), (22, 0, 4, 4, [(236, 214, 130), (224, 200, 112)]),
+                           (28, 4, 24, 10, COW), (18, 14, 44, 18, COW), (52, 0, 10, 7, PINK),
+                           (4, 16, 8, 4, COW), (0, 20, 16, 12, COW), (0, 30, 16, 2, HOOF), (7, 11, 6, 3, PINK)])
+for x, c in ((6, (255, 255, 255)), (7, (40, 60, 130)), (12, (40, 60, 130)), (13, (255, 255, 255))):
+    cow[9][x] = c + (255,)
+cow[12][8] = cow[12][11] = (120, 60, 75, 255)
+save('flying_cow', cow)
+LEATHER = [(150, 86, 44), (142, 80, 40), (158, 92, 48)]
+save('flying_cow_saddle', sheet('saddle', [(51, 16, 10, 11, LEATHER), (52, 17, 8, 2, [(112, 62, 30)]),
+                                           (40, 20, 10, 2, LEATHER), (18, 20, 10, 2, LEATHER)]))
+save('flying_cow_spawn_egg', sprite(['', '       oo', '      oppo', '     oppppo', '     owpppo', '    oppppwpo', '    oppppppo',
+                                     '   oppwppppwo', '   oppppppppo', '   opppwppppo', '   owppppppwo', '    oppppppo',
+                                     '     oppwpo', '      oooo'],
+                                    {'o': (90, 94, 110, 255), 'p': (214, 214, 222, 255), 'w': (236, 214, 130, 255)}))
+
+SKIN, WOOL = [(196, 206, 226), (186, 196, 218), (204, 214, 232)], [(255, 255, 255), (240, 242, 246), (248, 248, 252)]
+puff = sheet('sheepuff', [(8, 0, 12, 8, SKIN), (0, 8, 28, 6, SKIN), (28, 8, 28, 22, SKIN), (4, 16, 8, 4, SKIN),
+                          (0, 20, 16, 12, SKIN), (0, 30, 16, 2, HOOF)])
+for x, c in ((8, (255, 255, 255)), (9, (40, 60, 130)), (12, (40, 60, 130)), (13, (255, 255, 255))):
+    puff[10][x] = c + (255,)
+puff[12][10] = puff[12][11] = (232, 150, 170, 255)
+save('sheepuff', puff)
+save('sheepuff_wool', sheet('wool', [(6, 0, 12, 6, WOOL), (0, 6, 24, 6, WOOL), (28, 8, 28, 22, WOOL), (4, 16, 8, 4, WOOL),
+                                     (0, 20, 16, 6, WOOL)]))
+save('sheepuff_spawn_egg', sprite(['', '       oo', '      oppo', '     oppppo', '     owpppo', '    oppppwpo', '    oppppppo',
+                                   '   oppwppppwo', '   oppppppppo', '   opppwppppo', '   owppppppwo', '    oppppppo',
+                                   '     oppwpo', '      oooo'],
+                                  {'o': (110, 130, 170, 255), 'p': (248, 250, 255, 255), 'w': (150, 200, 240, 255)}))
+
+FUR, INNER = [(236, 228, 214), (226, 217, 202), (244, 237, 225)], [(236, 178, 182), (228, 168, 174)]
+bunny = sheet('aerbunny', [(6, 0, 8, 6, FUR), (0, 6, 20, 4, FUR), (14, 0, 6, 6, FUR), (20, 0, 8, 5, FUR), (29, 0, 28, 14, WOOL),
+                           (0, 10, 24, 14, FUR), (0, 24, 16, 7, WOOL), (24, 16, 8, 4, FUR), (16, 24, 12, 6, FUR), (16, 2, 1, 4, INNER)])
+bunny[7][6] = bunny[7][9] = (70, 40, 60, 255)
+bunny[8][7] = bunny[8][8] = (232, 140, 156, 255)
+save('aerbunny', bunny)
+save('aerbunny_spawn_egg', sprite(['', '       oo', '      oppo', '     oppppo', '     owpppo', '    oppppwpo', '    oppppppo',
+                                   '   oppwppppwo', '   oppppppppo', '   opppwppppo', '   owppppppwo', '    oppppppo',
+                                   '     oppwpo', '      oooo'],
+                                  {'o': (140, 112, 96, 255), 'p': (240, 232, 218, 255), 'w': (236, 178, 182, 255)}))
 
 # The portal's swirl: aether_portal is the first of 16 pictures, shown for two ticks each.
 for f in range(16):

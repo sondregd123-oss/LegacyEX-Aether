@@ -38,7 +38,67 @@
 #include "game/data/McRegionLevelStorage.hpp"
 #include "game/entity/mob/Entity.hpp"
 #include "game/item/BucketItem.hpp"
+#include "game/core/Mth.hpp"
+#include "game/item/Inventory.hpp"
+#include "game/core/Pig.hpp"
+#include "game/core/Sheep.hpp"
+#include "game/client/render/SheepModel.hpp"
+#include "game/client/render/SheepFurModel.hpp"
+#include "game/client/render/MobRenderer.hpp"
+#include "game/client/render/ModelPartSkin.hpp"
+#include "game/world/block/EatBlockGoal.hpp"
+#include "game/core/DyeColor.hpp"
+#include "game/entity/mob/SynchedEntityData.hpp"
+#include "game/entity/mob/EntityDataSerializers.hpp"
+#include "game/world/block/EntityDataAccessor.hpp"
+#include "game/data/CompoundTag.hpp"
+#include "game/core/DifficultyInstance.hpp"
+#include "game/entity/mob/ItemEntity.hpp"
+#include "game/client/render/CowRenderer.hpp"
+#include "game/client/render/CowModel.hpp"
+#include "game/entity/ai/BreedGoal.hpp"
+#include "game/entity/ai/PanicGoal.hpp"
+#include "game/entity/ai/FloatGoal.hpp"
+#include "game/entity/ai/FollowParentGoal.hpp"
+#include "game/entity/ai/WaterAvoidingRandomStrollGoal.hpp"
+#include "game/world/generation/LookAtPlayerGoal.hpp"
+#include "game/entity/ai/RandomLookAroundGoal.hpp"
+#include "game/core/StringIds.hpp"
+#include "game/core/BuiltInLootTables.hpp"
+#include "game/ui/EntityTooltipDataHolder.hpp"
+#include "game/entity/ai/TemptGoal.hpp"
+#include "game/entity/ai/LookControl.hpp"
+#include "game/entity/ai/MoveControl.hpp"
+#include "game/entity/ai/PathNavigation.hpp"
+#include "game/entity/ai/RandomStrollGoal.hpp"
+#include "game/core/JumpControl.hpp"
+#include "game/client/render/MobRenderer.hpp"
+#include "game/entity/mob/EntityDamageSource.hpp"
+#include "game/client/render/ParticleType.hpp"
+#include "game/network/ClientboundSetPassengersPacket.hpp"
+#include "game/client/render/PigRenderer.hpp"
+#include "game/client/render/EntityRenderDispatcher.hpp"
+#include "game/client/render/RenderLayer.hpp"
+#include "game/client/render/ModelPart.hpp"
+#include "game/client/render/Model.hpp"
+#include "game/client/render/Textures.hpp"
+#include "game/entity/mob/SharedMonsterAttributes.hpp"
+#include "game/core/AttributeInstance.hpp"
+#include "game/core/GameRules.hpp"
+#ifdef AETHER_TEST
+#include "game/core/DamageSource.hpp"
+#include "game/item/FurnaceRecipes.hpp"
+#include "game/item/Inventory.hpp"
+#include "game/item/Recipes.hpp"
+#endif
+#include "game/item/AxeItem.hpp"
+#include "game/item/EnchantmentHelper.hpp"
+#include "game/item/Enchantments.hpp"
+#include "game/item/FoodItem.hpp"
+#include "game/item/HoeItem.hpp"
 #include "game/item/ItemInstance.hpp"
+#include "game/item/ShovelItem.hpp"
+#include "game/item/SwordItem.hpp"
 #include "game/item/PickaxeItem.hpp"
 #include "game/item/Items.hpp"
 #include "game/network/CGameNetworkManager.hpp"
@@ -77,6 +137,7 @@
 #include "game/world/block/PortalBlock.hpp"
 #include "game/world/block/RotatedPillarBlock.hpp"
 #include "game/world/block/TallGrassBlock.hpp"
+#include "game/world/block/TorchBlock.hpp"
 #include "game/world/chunk/ChunkGenerator.hpp"
 #include "game/world/chunk/ChunkPrimer.hpp"
 #include "game/world/chunk/LevelChunk.hpp"
@@ -114,6 +175,7 @@ const DimensionType* s_clientType = 0;
 bool s_makeClientAether = false; // the next End a player's game makes is the Aether
 bool s_storingLevel = false;     // Minecraft::setLevel picks the slot by type: say End
 bool s_leaving = false;          // the player on the way comes from the Aether
+bool s_falling = false;          // and fell out of it
 struct Stay // a player in the portal
 {
     Stay() : last(-1000), time(0), spent(false) {}
@@ -136,6 +198,9 @@ void Log(const std::string& text)
 }
 
 #include "AetherBlocks.inc"
+#include "AetherTools.inc"
+#include "AetherMobs.inc"
+#include "AetherAerbunny.inc"
 #include "AetherFeatures.inc"
 
 // ---- the islands
@@ -197,7 +262,7 @@ public:
     virtual bool postProcessLoadedChunk(LevelChunk*, int, int) { return false; }
     virtual std::vector<Biome::MobSpawnerData*>* getMobsAt(MobCategory* category, const BlockPos&)
     {
-        return Biome::PLAINS->getMobs(category);
+        return 0; // none of the Overworld's; SpawnAnimals has the Aether's own
     }
     virtual BlockPos* findNearestMapFeature(Level*, const std::wstring&, const BlockPos&, bool) { return 0; }
     virtual void recreateLogicStructuresForChunk(LevelChunk*, int, int) {}
@@ -207,6 +272,38 @@ private:
     Level* m_level;
     AetherTerrain::Noise m_noise;
 };
+
+// Colours from worldgen/biome/skyroot_*.json. The chunks still say plains, which every version of the game knows.
+Vec3* AetherFog(float celestialAngle)
+{
+    const float day = Mth::clamp(Mth::cos(celestialAngle * 6.2831855f) * 2.0f + 0.5f, 0.0f, 1.0f);
+    const float light = day * 0.94f + 0.06f;
+    return Vec3::newTemp(0x93 / 255.0f * light, 0x93 / 255.0f * light, 0xBC / 255.0f * (day * 0.91f + 0.09f));
+}
+
+const int BIOME_ID = 200; // only while it is being made: the game puts every new biome in its table
+class AetherBiome : public Biome
+{
+public:
+    AetherBiome()
+        : Biome(static_cast<EBiomeIDs>(BIOME_ID), eBiomeType_Plains,
+                (new BiomeProperties(L"Aether"))->setTemperatureAndDownfall(0.8f, 0.4f))
+    {
+        biomes[BIOME_ID] = 0;
+        id = PLAINS->id;
+        mNameId = PLAINS->mNameId;
+        mDescriptionId = PLAINS->mDescriptionId;
+        mWaterColour = PLAINS->mWaterColour;
+        mSkyColour = PLAINS->mSkyColour;
+        mPreviewColour = PLAINS->mPreviewColour;
+    }
+    virtual EBiomeBaseClass getBaseClass() { return eBiomeBaseClass_Plains; }
+    virtual unsigned int getSkyColor(float) { return 0xC0C0FF; }
+    virtual unsigned int getGrassColor(const BlockPos&) { return 0xB1FFCB; }
+    virtual unsigned int getFoliageColor(const BlockPos&) { return 0xB1FFCB; }
+    virtual Vec3* getFogColor(float celestialAngle, float) const { return AetherFog(celestialAngle); }
+};
+Biome* s_biome = 0;
 
 class AetherDimension : public Dimension
 {
@@ -232,6 +329,7 @@ public:
     }
     virtual bool mayRespawn() const { return false; }
     virtual float getCloudHeight() { return 8.0f; } // below the islands
+    virtual Vec3* getFogColor(float celestialAngle, float) { return AetherFog(celestialAngle); }
     virtual BlockPos* getSpawnPos() const
     {
         static BlockPos spawn(0, 76, 0);
@@ -303,6 +401,7 @@ void AddWorld(PlayerList* self, arrayWithLength<ServerLevel*> levels)
     s_endSlot.clear();
     s_stays.clear();
     s_travellers.clear();
+    s_followers.clear();
     Log("the Aether is ready");
 }
 
@@ -337,12 +436,12 @@ void TickBlocks(ServerLevel* self)
     }
 }
 
-// A chunk that has not arrived yet has no biome: the game has a default for its own three worlds only.
 Biome* (*s_getBiome)(LevelChunk*, const BlockPos&, BiomeSource*);
 Biome* GetBiome(LevelChunk* self, const BlockPos& pos, BiomeSource* source)
 {
-    Biome* biome = s_getBiome(self, pos, source);
-    return biome != 0 ? biome : Biome::PLAINS;
+    if (s_biome != 0 && IsAether(self->level))
+        return s_biome;
+    return s_getBiome(self, pos, source);
 }
 
 // ---- the world in the player's game
@@ -578,7 +677,8 @@ public:
 
     virtual void entityInside(Level* level, const BlockPos& pos, const BlockState*, const boost::shared_ptr<Entity>& entity)
     {
-        if (entity->GetType() == EntityType::EXPERIENCE_ORB || entity->isPassenger() || entity->isVehicle()
+        if (entity->GetType() == EntityType::EXPERIENCE_ORB || entity->isPassenger()
+            || (entity->isVehicle() && !WornBunny(entity.get()))
             || !entity->canChangeDimensions())
             return;
         if (level->mIsClientSide)
@@ -602,7 +702,9 @@ public:
         const int away = s_ticks - stay.last;
         if (away == 0)
             return; // they touch several blocks of it
-        if (away > 20)
+        if (entity->mTickCount < 40)
+            stay.spent = true; // a world saved inside a portal: their game is still loading
+        else if (away > 20)
             stay.spent = false;
         stay.time = away > 1 ? stay.time - 4 * away : stay.time;
         stay.time = stay.time < 0 ? 1 : stay.time + 1;
@@ -718,6 +820,8 @@ void Travel(PlayerList* self, boost::shared_ptr<ServerPlayer> player, int dimens
             CGameNetworkManager::sInstance.SystemFlagClearAll(player->mConnection->getNetworkPlayer());
         s_endSlot[name] = dimension;
     }
+    if (from == HOST_ID || dimension == HOST_ID)
+        BringBunny(player, s_falling);
     s_leaving = from == HOST_ID;
     s_toggle(self, player, dimension);
     s_leaving = false;
@@ -812,6 +916,11 @@ void Force(PortalForcer* self, boost::shared_ptr<Entity> entity, float rotation,
     const int most = limit < edge ? limit : edge;
     x = x < -most ? -most : x > most ? most : x;
     z = z < -most ? -most : z > most ? most : z;
+    if (s_falling) // as in the Aether: out of the sky, right below
+    {
+        entity->moveTo(x + 0.5, 254.0, z + 0.5, entity->mYRot, entity->mXRot);
+        return;
+    }
     BlockPos at;
 #ifdef AETHER_TEST
     const clock_t started = clock();
@@ -842,6 +951,22 @@ bool FindPortalFor(PortalForcer* self, boost::shared_ptr<Entity> entity, float r
     return true;
 }
 
+void DropHome()
+{
+    if (gMinecraftServer == 0 || gMinecraftServer->getPlayers() == 0)
+        return;
+    const std::vector<boost::shared_ptr<ServerPlayer> > players = *gMinecraftServer->getPlayers()->getPlayers();
+    for (size_t i = 0; i < players.size(); ++i)
+    {
+        if (players[i]->mDimension != HOST_ID || players[i]->mY > 0.0 || !players[i]->isAlive())
+            continue;
+        players[i]->stopRiding();
+        s_falling = true;
+        players[i]->changeDimension(0);
+        s_falling = false;
+    }
+}
+
 void HostTick(void*);
 #ifdef AETHER_TEST
 #include "AetherTest.inc"
@@ -850,6 +975,10 @@ void HostTick(void*)
 {
     ++s_ticks;
     MoveTravellers();
+    DropHome();
+    MoveFollowers(s_leaving, s_falling);
+    if (s_ticks % 100 == 0)
+        SpawnAnimals();
 #ifdef AETHER_TEST
     TestTick();
 #endif
@@ -899,18 +1028,26 @@ extern "C" __declspec(dllexport) int PcNativeModRegister(const PcNativeRegister*
         {"GlStateManager::callList", (void*)&CallList, &s_callList},
         {"Bush::mayPlaceOn", (void*)&MayPlaceOn, &s_mayPlaceOn},
         {"PickaxeItem::canDestroySpecial", (void*)&CanMine, &s_canMine},
+        {"DiggerItem::getDestroySpeed", (void*)&DigSpeed, &s_digSpeed},
+        {"HoeItem::useOn", (void*)&Till, &s_till},
     };
     for (size_t i = 0; i < sizeof(hooks) / sizeof(hooks[0]); ++i)
         if (!reg->hookFunction(hooks[i].name, hooks[i].replacement, static_cast<void**>(hooks[i].original)))
             return 1; // the log has the reason
     reg->addBlock("aether_portal", "Aether Portal", PC_NATIVE_TAB_NONE, &MakePortal);
     RegisterContent(reg);
+    RegisterTools<MATERIALS * KINDS>(reg);
+    RegisterMobs(reg);
+    RegisterBunny(reg);
     return 0;
 }
 
 PC_NATIVE_MOD_RECORD
 {
     s_host = host;
+    s_biome = new AetherBiome();
+    s_puffed = SynchedEntityData::defineId<bool>(s_puffType, EntityType::SHEEP, EntityDataSerializers::BOOLEAN);
     host->onHostTick(HostTick, 0);
+    host->onMessage(OnMessage, 0);
     return 0;
 }

@@ -340,6 +340,8 @@ void Decorate(Level* level, Random& random, const BlockPos& corner, AetherTerrai
         PlacePatch(level, random, corner, s_purpleFlower, 64);
     if (random.nextInt(50) == 0)
         PlaceCrystalIsland(level, random, In(corner, random, 32, 96));
+    if (random.nextInt(8) == 0)
+        PlacePatch(level, random, corner, s_berryBush, 32);
 }
 
 // ---- clouds: long, so each chunk works out the clouds of the chunks around it and takes its own part
