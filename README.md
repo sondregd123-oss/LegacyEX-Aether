@@ -36,6 +36,7 @@ Build a glowstone frame shaped like a Nether portal, use a water bucket inside i
 
 - The portal: works like a Nether portal, for players, animals and items
 - Floating islands, made with the terrain formula of The Aether for 1.21.1, under a lilac sky
+- Its own dimension next to the Overworld, Nether and End: in split screen each player can be in a different one
 - Falling off an island drops you back into the Overworld, together with the animal you are riding
 - Aether grass and dirt, holystone, icestone, quicksoil
 - Skyroot, golden oak and crystal trees, saplings, flowers, berry bushes, golden amber
@@ -68,13 +69,12 @@ at you and blows up. In a world from an older version, dungeons are only in plac
 - Silver and gold dungeons, chest mimics, and the Aether's other monsters
 - The Altar: for now a furnace turns gravitite ore into enchanted gravitite
 - Armour, accessories, darts and other loot
-- In split screen, one player cannot be in the End while another is in the Aether
 
 ## Which game version
 
 | Aether | LegacyEX |
 |---|---|
-| 0.3, 0.3.1, 0.8, 0.10 | The [`v0.1.2` release of 6finality/LegacyEX](https://github.com/6finality/LegacyEX/releases/tag/v0.1.2), exported 27 December 2026 (build `d7890ed5776b`) |
+| 0.3, 0.3.1, 0.8, 0.10, 0.11 | The [`v0.1.2` release of 6finality/LegacyEX](https://github.com/6finality/LegacyEX/releases/tag/v0.1.2), exported 27 December 2026 (build `d7890ed5776b`) |
 
 You can find your build in the game's `BUILD.txt`. The DLL only loads in the game version it was built for, and other
 builds of LegacyEX have not been tested. After a game update it may need building again.
@@ -82,7 +82,7 @@ builds of LegacyEX have not been tested. After a game update it may need buildin
 ## Building
 
 You need the Android NDK's clang, a MinGW-w64 GCC, and the LegacyEX source and native SDK of the exact game version.
-Version 0.10 was built from LegacyEX commit `b58942f`. The variables are explained at the top of [build.sh](build.sh).
+Version 0.11 was built from LegacyEX commit `b58942f`. The variables are explained at the top of [build.sh](build.sh).
 
 ## Credits and license
 

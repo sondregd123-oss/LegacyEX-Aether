@@ -1,8 +1,7 @@
 // The Aether: a fourth world of floating islands, reached through a glowstone frame lit with a water bucket.
 // Host: a DerivedServerLevel with dimension id HOST_ID, saved in its own region files (AETHER/).
-// Player's game: it only has room for three worlds, so there the Aether takes the End's place in mLevels and the
-// player's mDimension says 1, with a Dimension of its own; Travel, HandleRespawn and HandleLogin keep the two apart.
-// shortcut: two players on one screen cannot be in the End and the Aether at once; needs a fourth client slot.
+// Player's game: a fourth place in mLevels. Its chunks are drawn from a part of the Overworld's share that no world is
+// wide enough to use, see StripIndex.
 #include "PcGameBuild.h"
 #include "platform/pc/PcNativeMod.h"
 #include "platform/pc/PcUpdate114.hpp"
@@ -20,6 +19,9 @@
 #include "game/client/audio/SoundEvents.hpp"
 #include "game/client/render/GameRenderer.hpp"
 #include "game/client/render/LevelRenderer.hpp"
+#include "game/client/render/Particle.hpp"
+#include "game/client/render/ParticleEngine.hpp"
+#include "game/client/render/BlockEntityRenderDispatcher.hpp"
 #include "game/client/render/NetherPortalParticle.hpp"
 #include "game/client/render/Texture.hpp"
 #include "game/client/render/ItemInHandRenderer.hpp"
@@ -124,8 +126,10 @@
 #include "game/item/Items.hpp"
 #include "game/network/CGameNetworkManager.hpp"
 #include "game/network/ClientPacketListener.hpp"
+#include "game/network/BlockRegionUpdatePacket.hpp"
 #include "game/network/ClientboundBlockEntityDataPacket.hpp"
-#include "game/network/ClientboundLoginPacket.hpp"
+#include "game/network/ClientboundBlockUpdatePacket.hpp"
+#include "game/network/ClientboundChunkBlocksUpdatePacket.hpp"
 #include "game/network/ClientboundRespawnPacket.hpp"
 #include "game/network/ServerGamePacketListenerImpl.hpp"
 #include "game/server/DerivedServerLevel.hpp"
@@ -167,6 +171,7 @@
 #include "game/world/generation/MultiPlayerLevel.hpp"
 #include "game/world/generation/MultiplayerLocalPlayer.hpp"
 #include "game/world/generation/PlayerList.hpp"
+#include "vendor/_ConnectionProgressParams.hpp"
 
 #include "AetherTerrain.hpp"
 #include "AetherDungeon.hpp"
@@ -180,22 +185,23 @@
 extern int gChunkDimensionBases[4];
 extern LevelRenderer* gLevelRenderer;
 
-extern "C" __declspec(dllimport) unsigned long GetCurrentThreadId(); // windows.h clashes with the game's own names
-
 namespace
 {
 const int HOST_ID = -2;
 const int END_ID = 1;
-const int END_SLOT = 2;
-const int WORLD_CHUNKS = 128; // what the End's slot holds
+const int SLOT = 3, END_SLOT = 2; // in the player's mLevels
+const int WORLD_CHUNKS = 128;
 
 const PcNativeHost* s_host = 0;
 const wchar_t* s_portalSprite = L"";
 Block* s_portal = 0;
 const DimensionType* s_hostType = 0;
 const DimensionType* s_clientType = 0;
-bool s_makeClientAether = false; // the next End a player's game makes is the Aether
-bool s_storingLevel = false;     // Minecraft::setLevel picks the slot by type: say End
+const DimensionType* s_drawnType = 0;
+bool s_makingHost = false;       // the next Aether is the host's, not a player's
+// Only for the thread that does it: others load chunks meanwhile and need the real type.
+__thread bool s_storingLevel = false;     // Minecraft::setLevel picks the slot by type: say End, SetLevel moves it over
+__thread bool s_drawing = false;          // the renderer picks chests and signs by type: say one with the Overworld's index
 bool s_leaving = false;          // the player on the way comes from the Aether
 bool s_falling = false;          // and fell out of it
 struct Stay // a player in the portal
@@ -207,7 +213,6 @@ struct Stay // a player in the portal
 std::map<int, Stay> s_stays;
 std::vector<boost::shared_ptr<Entity> > s_travellers;
 bool s_blueSwirl = false; // the portal the player at this screen was in last
-std::map<std::wstring, int> s_endSlot; // which of the two worlds each player last had in the End's slot
 int s_ticks = 0;
 #ifdef AETHER_TEST
 int s_decorated = 0, s_decorateMs = 0;
@@ -346,7 +351,7 @@ public:
     virtual ChunkGenerator* createFlatLevelSource() const { return new AetherSource(mLevel); }
     virtual const DimensionType* getType() const
     {
-        return !m_client ? s_hostType : s_storingLevel ? DimensionType::THE_END : s_clientType;
+        return !m_client ? s_hostType : s_storingLevel ? DimensionType::THE_END : s_drawing ? s_drawnType : s_clientType;
     }
     virtual int getXZSize() { return mXZSize < WORLD_CHUNKS ? mXZSize : WORLD_CHUNKS; }
     virtual AABB* getPlayerConstraints(const BlockPos&) // open below: other worlds have an invisible floor at 0
@@ -379,16 +384,14 @@ const DimensionType* GetById(int id) { return id == HOST_ID ? s_hostType : s_get
 Dimension* (*s_create)(const DimensionType*);
 Dimension* Create(const DimensionType* self)
 {
-    if (self == s_hostType)
-        return new AetherDimension(false);
-    if (self == DimensionType::THE_END && s_makeClientAether)
-        return new AetherDimension(true);
-    return s_create(self);
+    return self == s_hostType ? new AetherDimension(!s_makingHost) : s_create(self);
 }
 
 ServerLevel* (*s_serverGetLevel)(MinecraftServer*, int);
 ServerLevel* ServerGetLevel(MinecraftServer* self, int id)
 {
+    if (id == SLOT || (id == END_ID && s_storingLevel)) // a chunk loaded by that very thread
+        id = HOST_ID;
     if (id == HOST_ID && self->mLevels.length > 3)
         return self->mLevels.data[3];
     return s_serverGetLevel(self, id);
@@ -418,14 +421,15 @@ void AddWorld(PlayerList* self, arrayWithLength<ServerLevel*> levels)
     if (levels.length != 3 || Minecraft::InMiniGame(eMiniGameId_Any, true))
         return;
     ServerLevel* overworld = levels.data[0];
+    s_makingHost = true;
     ServerLevel* aether = static_cast<ServerLevel*>(
         (new DerivedServerLevel(server, overworld->mLevelStorage, HOST_ID, overworld))->postConstruct());
+    s_makingHost = false;
     arrayWithLength<ServerLevel*> all(4, true);
     for (int i = 0; i < 3; ++i)
         all.data[i] = levels.data[i];
     all.data[3] = aether;
     server->mLevels = all;
-    s_endSlot.clear();
     s_stays.clear();
     s_travellers.clear();
     s_followers.clear();
@@ -473,87 +477,373 @@ Biome* GetBiome(LevelChunk* self, const BlockPos& pos, BiomeSource* source)
 
 // ---- the world in the player's game
 
-// The server's thread may still be reading a world the player's game has let go of (it sends chunks straight into it), so
-// that world is kept until the next swap or until the player leaves the game.
-MultiPlayerLevel* s_oldLevel;
-void DeleteOldLevel()
-{
-    delete s_oldLevel;
-    s_oldLevel = 0;
-}
+// Now and then the Aether is in another world's place for the length of one call; the host's thread may ask meanwhile.
+MultiPlayerLevel *s_end, *s_ground;
 
-void MakeRoom(bool forAether)
-{
-    Minecraft* mc = Minecraft::GetInstance();
-    MultiPlayerLevel* old = mc->mLevels[END_SLOT];
-    if (old == 0 || IsAether(old) == forAether)
-        return;
-    mc->mGameRenderer->DisableUpdateThread(0);
-    old->setSavedDataStorage(0);
-    mc->mLevels[END_SLOT] = 0;
-    DeleteOldLevel();
-    s_oldLevel = old;
-    memset(gLevelRenderer->mGlobalChunkFlags + gChunkDimensionBases[END_SLOT], 0,
-           gChunkDimensionBases[END_SLOT + 1] - gChunkDimensionBases[END_SLOT]);
-    mc->mGameRenderer->EnableUpdateThread(0);
-}
-
-// Asked by the host's side for the world its chunks and changes belong to.
-unsigned long s_clientThread;
 MultiPlayerLevel* (*s_clientGetLevel)(Minecraft*, int);
 MultiPlayerLevel* ClientGetLevel(Minecraft* self, int id)
 {
-    if (id != HOST_ID && id != END_ID)
-        return s_clientGetLevel(self, id);
-    // the player's own thread, entering the Aether, asks for it by the End's number
-    const bool aether = id == HOST_ID || (s_makeClientAether && GetCurrentThreadId() == s_clientThread);
-    MultiPlayerLevel* level = self->mLevels[END_SLOT];
-    return level != 0 && IsAether(level) == aether ? level : 0;
+    if (id == HOST_ID)
+        return self->mLevels[SLOT];
+    MultiPlayerLevel* level = s_clientGetLevel(self, id);
+    return !IsAether(level) ? level : id == END_ID ? s_end : s_ground;
+}
+
+// The compiler put getLevel into these three, so they would take the Overworld.
+bool (*s_setPlayer)(Minecraft*, int);
+bool SetPlayer(Minecraft* self, int i)
+{
+    const boost::shared_ptr<MultiplayerLocalPlayer> player = self->mLocalPlayers[i];
+    if (!player || self->mGameModes[i] == 0 || player->mDimension != HOST_ID)
+        return s_setPlayer(self, i);
+    self->mLocalPlayerIdx = i;
+    self->mGameMode = self->mGameModes[i];
+    self->mPlayer = player;
+    self->mCameraEntity = player->GetCamera();
+    self->mGameRenderer->mItemInHandRenderer = self->mLocalItemInHandRenderers[i];
+    self->mLevel = self->mLevels[SLOT];
+    self->mParticleEngine->setLevel(self->mLevel);
+    return true;
+}
+struct AsGround
+{
+    AsGround() : levels(Minecraft::GetInstance()->mLevels.data)
+    {
+        s_ground = levels[0];
+        levels[0] = levels[SLOT];
+    }
+    ~AsGround() { levels[0] = s_ground; }
+    MultiPlayerLevel** levels;
+};
+boost::shared_ptr<MultiplayerLocalPlayer> (*s_addPlayer)(Minecraft*, int, const std::wstring&, int, int, ClientPacketListener*,
+                                                         MultiPlayerLevel*, int, int);
+boost::shared_ptr<MultiplayerLocalPlayer> AddPlayer(Minecraft* self, int i, const std::wstring& name, int user, int dimension,
+                                                    ClientPacketListener* connection, MultiPlayerLevel* level, int type, int game)
+{
+    if (dimension != HOST_ID || level != 0)
+        return s_addPlayer(self, i, name, user, dimension, connection, level, type, game);
+    AsGround ground;
+    return s_addPlayer(self, i, name, user, dimension, connection, level, type, game);
+}
+void (*s_removePlayer)(Minecraft*, int);
+void RemovePlayer(Minecraft* self, int i)
+{
+    if (!self->mLocalPlayers[i] || self->mLocalPlayers[i]->mDimension != HOST_ID)
+    {
+        s_removePlayer(self, i);
+        return;
+    }
+    AsGround ground;
+    s_removePlayer(self, i);
 }
 
 void (*s_setLevel)(Minecraft*, MultiPlayerLevel*, int, boost::shared_ptr<Player>, bool, bool);
 void SetLevel(Minecraft* self, MultiPlayerLevel* level, int dimension, boost::shared_ptr<Player> player, bool save,
               bool signedOut)
 {
-    if (level == 0)
-        DeleteOldLevel();
+    if (level != 0 && !IsAether(level))
+    {
+        s_setLevel(self, level, dimension, player, save, signedOut);
+        return;
+    }
+    if (level == 0) // leaving the game: the renderer lets go of every world first, then ours can go too
+    {
+        MultiPlayerLevel* aether = self->mLevels[SLOT];
+        if (aether != 0)
+            aether->setSavedDataStorage(0); // shared with the others
+        s_setLevel(self, level, dimension, player, save, signedOut);
+        self->mLevels[SLOT] = 0;
+        delete aether;
+        return;
+    }
+    s_end = self->mLevels[END_SLOT];
     s_storingLevel = true;
     s_setLevel(self, level, dimension, player, save, signedOut);
+    self->mLevels[SLOT] = level;
+    self->mLevels[END_SLOT] = s_end;
     s_storingLevel = false;
+}
+
+// The game says goodbye to the host through its own three worlds only.
+void LeaveAether(bool quit)
+{
+    MultiPlayerLevel* aether = Minecraft::GetInstance()->mLevels[SLOT];
+    if (aether != 0)
+        aether->disconnect(quit);
+}
+void (*s_exitWorld)(void*);
+void ExitWorld(void* lost)
+{
+    LeaveAether(lost == 0);
+    s_exitWorld(lost);
+}
+int (*s_signOut)(void*);
+int SignOut(void* lost)
+{
+    LeaveAether(lost == 0);
+    return s_signOut(lost);
+}
+
+// What the loading screen says.
+const int ENTERING = 0x7AE70001, LEAVING = 0x7AE70002; // not the number of any text of the game
+int s_loadingText = 0;
+void (*s_progressParams)(_ConnectionProgressParams*);
+void ProgressParams(_ConnectionProgressParams* self)
+{
+    s_progressParams(self);
+    if (s_loadingText != 0)
+        self->m_stringId = s_loadingText;
+}
+const wchar_t* (*s_getString)(int);
+const wchar_t* GetString(int id)
+{
+    return id == ENTERING ? L"Entering the Aether" : id == LEAVING ? L"Leaving the Aether" : s_getString(id);
 }
 
 void (*s_handleRespawn)(ClientPacketListener*, boost::shared_ptr<ClientboundRespawnPacket>);
 void HandleRespawn(ClientPacketListener* self, boost::shared_ptr<ClientboundRespawnPacket> packet)
 {
-    const bool aether = packet->m_dimension == HOST_ID;
-    if (aether)
-        packet->m_dimension = END_ID;
-    if (packet->m_dimension == END_ID)
-        MakeRoom(aether);
-    s_clientThread = GetCurrentThreadId();
-    s_makeClientAether = aether;
+    const int from = self->m_minecraft->mLocalPlayers[self->m_playerId]->mDimension;
+    s_loadingText = packet->m_dimension == HOST_ID ? ENTERING : from == HOST_ID ? LEAVING : 0;
     s_handleRespawn(self, packet);
-    s_makeClientAether = false;
-}
-
-void (*s_handleLogin)(ClientPacketListener*, boost::shared_ptr<ClientboundLoginPacket>);
-void HandleLogin(ClientPacketListener* self, boost::shared_ptr<ClientboundLoginPacket> packet)
-{
-    const bool aether = packet->mGameMode == HOST_ID; // the field is the dimension
-    if (aether)
-        packet->mGameMode = END_ID;
-    s_clientThread = GetCurrentThreadId();
-    s_makeClientAether = aether;
-    s_handleLogin(self, packet);
-    s_makeClientAether = false;
+    s_loadingText = 0;
 }
 
 void (*s_handleBlockEntity)(ClientPacketListener*, boost::shared_ptr<ClientboundBlockEntityDataPacket>);
 void HandleBlockEntity(ClientPacketListener* self, boost::shared_ptr<ClientboundBlockEntityDataPacket> packet)
 {
-    if (packet->dimension == HOST_ID)
-        packet->dimension = END_ID;
-    s_handleBlockEntity(self, packet);
+    if (packet->dimension != HOST_ID)
+    {
+        s_handleBlockEntity(self, packet);
+        return;
+    }
+    MultiPlayerLevel* level = self->m_minecraft->mLevels[SLOT];
+    if (level != 0 && level->MustQueueBlockEntityDataPackets())
+        level->QueueBlockEntityDataPacket(packet);
+    else
+        ClientPacketListener::handleBlockEntityDataInternal(packet, level);
+}
+
+// Changed blocks travel with the number of the place in mLevels; the game writes the End's for any world it doesn't know.
+void (*s_blockUpdate)(ClientboundBlockUpdatePacket*, Level*, const BlockPos&);
+void BlockUpdate(ClientboundBlockUpdatePacket* self, Level* level, const BlockPos& pos)
+{
+    s_blockUpdate(self, level, pos);
+    if (IsAether(level))
+        self->levelIdx = SLOT;
+}
+void (*s_blocksUpdate)(ClientboundChunkBlocksUpdatePacket*, int, int, arrayWithLength<short>, unsigned char, Level*);
+void BlocksUpdate(ClientboundChunkBlocksUpdatePacket* self, int x, int z, arrayWithLength<short> changes,
+                  unsigned char count, Level* level)
+{
+    s_blocksUpdate(self, x, z, changes, count, level);
+    if (IsAether(level))
+        self->dimension = SLOT;
+}
+void (*s_regionUpdate)(BlockRegionUpdatePacket*, int, int, int, int, int, int, Level*, bool, const std::vector<short>*);
+void RegionUpdate(BlockRegionUpdatePacket* self, int x, int y, int z, int width, int height, int depth, Level* level,
+                  bool hasChanges, const std::vector<short>* changes)
+{
+    s_regionUpdate(self, x, y, z, width, height, depth, level, hasChanges, changes);
+    if (IsAether(level))
+        self->mDimension = SLOT;
+}
+
+// ---- its chunks in the renderer
+//
+// The renderer keeps drawing lists and flags for every chunk there can be: 704x704 of the Overworld, then the Nether and
+// the End, and that fills its table. The widest world is 640, so the first 32 rows of the Overworld's are never in it.
+// shortcut: on a Massive world those rows are what a far render distance sees past its western edge. Two players on one
+// screen, one there and one in the Aether, would share them; needs a bigger table in the game itself.
+int StripIndex(int x, int y, int z) // in blocks
+{
+    x = (x >> 4) + WORLD_CHUNKS / 2;
+    z = (z >> 4) + WORLD_CHUNKS / 2;
+    y >>= 4;
+    if (x < 0 || x >= WORLD_CHUNKS || z < 0 || z >= WORLD_CHUNKS || y < 0 || y >= 16)
+        return -1;
+    return (x * WORLD_CHUNKS + z) * 16 + y;
+}
+unsigned char* Flags(int x, int y, int z)
+{
+    const int index = StripIndex(x, y, z);
+    return index < 0 ? 0 : gLevelRenderer->mGlobalChunkFlags + index;
+}
+
+int (*s_indexForLevel)(int, int, int, Level*);
+int IndexForLevel(int x, int y, int z, Level* level)
+{
+    return IsAether(level) ? StripIndex(x, y, z) : s_indexForLevel(x, y, z, level);
+}
+// Asked once, for how long the host's list of the chunks each player has must be; IndexForId uses the room this adds.
+unsigned int (*s_chunkCount)();
+unsigned int ChunkCount() { return s_chunkCount() + WORLD_CHUNKS * WORLD_CHUNKS * 16; }
+int (*s_indexForId)(int, int, int, int);
+int IndexForId(int x, int y, int z, int id)
+{
+    if (id != HOST_ID)
+        return s_indexForId(x, y, z, id);
+    const int index = StripIndex(x, y, z);
+    return index < 0 ? -1 : gChunkDimensionBases[3] + index;
+}
+
+// The compiler put the numbering into each of these, so each needs its own.
+bool (*s_getFlag)(LevelRenderer*, int, int, int, Level*, unsigned char, unsigned char);
+bool GetFlag(LevelRenderer* self, int x, int y, int z, Level* level, unsigned char mask, unsigned char shift)
+{
+    if (!IsAether(level))
+        return s_getFlag(self, x, y, z, level, mask, shift);
+    const unsigned char bits = (unsigned char)(mask << shift);
+    const unsigned char* flags = Flags(x, y, z);
+    return flags != 0 && (*flags & bits) == bits;
+}
+void (*s_setFlag)(LevelRenderer*, int, int, int, Level*, unsigned char, unsigned char);
+void SetFlag(LevelRenderer* self, int x, int y, int z, Level* level, unsigned char mask, unsigned char shift)
+{
+    if (!IsAether(level))
+        s_setFlag(self, x, y, z, level, mask, shift);
+    else if (unsigned char* flags = Flags(x, y, z))
+        *flags |= (unsigned char)(mask << shift);
+}
+void (*s_clearFlag)(LevelRenderer*, int, int, int, Level*, unsigned char, unsigned char);
+void ClearFlag(LevelRenderer* self, int x, int y, int z, Level* level, unsigned char mask, unsigned char shift)
+{
+    if (!IsAether(level))
+        s_clearFlag(self, x, y, z, level, mask, shift);
+    else if (unsigned char* flags = Flags(x, y, z))
+        *flags &= ~(unsigned char)(mask << shift);
+}
+unsigned char (*s_getFlags)(LevelRenderer*, int, int, int, Level*);
+unsigned char GetFlags(LevelRenderer* self, int x, int y, int z, Level* level)
+{
+    if (!IsAether(level))
+        return s_getFlags(self, x, y, z, level);
+    const unsigned char* flags = Flags(x, y, z);
+    return flags != 0 ? *flags : 0;
+}
+void (*s_setFlags)(LevelRenderer*, int, int, int, Level*, unsigned char);
+void SetFlags(LevelRenderer* self, int x, int y, int z, Level* level, unsigned char value)
+{
+    if (!IsAether(level))
+        s_setFlags(self, x, y, z, level, value);
+    else if (unsigned char* flags = Flags(x, y, z))
+        *flags = value;
+}
+unsigned char CountRef(int x, int y, int z, int change) // how many players' views have the chunk: the top three bits
+{
+    unsigned char* flags = Flags(x, y, z);
+    if (flags == 0)
+        return 0;
+    const unsigned char count = (unsigned char)((*flags >> 5) + change);
+    *flags = (unsigned char)((*flags & 0x1f) | count << 5);
+    return count;
+}
+unsigned char (*s_incRef)(LevelRenderer*, int, int, int, Level*);
+unsigned char IncRef(LevelRenderer* self, int x, int y, int z, Level* level)
+{
+    return IsAether(level) ? CountRef(x, y, z, 1) : s_incRef(self, x, y, z, level);
+}
+unsigned char (*s_decRef)(LevelRenderer*, int, int, int, Level*);
+unsigned char DecRef(LevelRenderer* self, int x, int y, int z, Level* level)
+{
+    return IsAether(level) ? CountRef(x, y, z, -1) : s_decRef(self, x, y, z, level);
+}
+void (*s_setDirty)(LevelRenderer*, int, int, int, int, int, int, Level*);
+void SetDirty(LevelRenderer* self, int minX, int minY, int minZ, int maxX, int maxY, int maxZ, Level* level)
+{
+    if (level == 0)
+        level = self->mLevels[self->mMinecraft->mPlayer->mUserIndex];
+    if (!IsAether(level))
+    {
+        s_setDirty(self, minX, minY, minZ, maxX, maxY, maxZ, level);
+        return;
+    }
+    for (int x = minX >> 4; x <= maxX >> 4; ++x)
+        for (int y = minY >> 4; y <= maxY >> 4; ++y)
+            for (int z = minZ >> 4; z <= maxZ >> 4; ++z)
+            {
+                const int index = StripIndex(x * 16, y * 16, z * 16);
+                if (index >= 0)
+                    self->mDirtyChunkStack.Push((int*)(intptr_t)(index + 2));
+            }
+}
+
+// Chests, signs and the like: picked by the chunk's number, which now says Overworld for both, then by their own world.
+void (*s_renderEntities)(LevelRenderer*, boost::shared_ptr<Entity>, Culler*, float);
+void RenderEntities(LevelRenderer* self, boost::shared_ptr<Entity> camera, Culler* culler, float partialTick)
+{
+    s_drawing = true;
+    s_renderEntities(self, camera, culler, partialTick);
+    s_drawing = false;
+}
+int (*s_renderShadows)(LevelRenderer*, double, float, const float*, const float*, bool, bool, bool);
+int RenderShadows(LevelRenderer* self, double tick, float distance, const float* view, const float* projection, bool a,
+                  bool b, bool c)
+{
+    s_drawing = true;
+    const int count = s_renderShadows(self, tick, distance, view, projection, a, b, c);
+    s_drawing = false;
+    return count;
+}
+bool Elsewhere(BlockEntityRenderDispatcher* self, const boost::shared_ptr<BlockEntity>& entity)
+{
+    return s_drawing && entity->mLevel != 0 && IsAether(entity->mLevel) != IsAether(self->mLevel);
+}
+void (*s_renderBlockEntity)(BlockEntityRenderDispatcher*, boost::shared_ptr<BlockEntity>, float);
+void RenderBlockEntity(BlockEntityRenderDispatcher* self, boost::shared_ptr<BlockEntity> entity, float partialTick)
+{
+    if (!Elsewhere(self, entity))
+        s_renderBlockEntity(self, entity, partialTick);
+}
+void (*s_renderBlockEntity2)(BlockEntityRenderDispatcher*, boost::shared_ptr<BlockEntity>, float, int, bool);
+void RenderBlockEntity2(BlockEntityRenderDispatcher* self, boost::shared_ptr<BlockEntity> entity, float partialTick,
+                        int breaking, bool translucent)
+{
+    if (!Elsewhere(self, entity))
+        s_renderBlockEntity2(self, entity, partialTick, breaking, translucent);
+}
+
+// Particles are kept by world as well, in three lists; the Aether's have an engine to themselves.
+ParticleEngine* s_particles;
+void (*s_addParticle)(ParticleEngine*, Particle*);
+void AddParticle(ParticleEngine* self, Particle* particle)
+{
+    s_addParticle(IsAether(particle->getLevel()) ? s_particles : self, particle);
+}
+void (*s_tickParticles)(ParticleEngine*);
+void TickParticles(ParticleEngine* self)
+{
+    s_tickParticles(self);
+    s_tickParticles(s_particles);
+}
+void (*s_setParticleLevel)(ParticleEngine*, Level*);
+void SetParticleLevel(ParticleEngine* self, Level* level) // none: clears them all
+{
+    s_setParticleLevel(self, level);
+    if (s_particles != 0)
+        s_setParticleLevel(s_particles, level);
+}
+void (*s_renderParticles)(ParticleEngine*, boost::shared_ptr<Entity>&, float, int);
+void RenderParticles(ParticleEngine* self, boost::shared_ptr<Entity>& camera, float partialTick, int layer)
+{
+    s_renderParticles(IsAether(self->level) ? s_particles : self, camera, partialTick, layer);
+}
+void (*s_renderLit)(ParticleEngine*, boost::shared_ptr<Entity>, float, int);
+void RenderLit(ParticleEngine* self, boost::shared_ptr<Entity> camera, float partialTick, int layer)
+{
+    s_renderLit(IsAether(self->level) ? s_particles : self, camera, partialTick, layer);
+}
+
+// Before any world is loaded.
+void MakeRoom()
+{
+    Minecraft* mc = Minecraft::GetInstance();
+    arrayWithLength<MultiPlayerLevel*> all(SLOT + 1, true);
+    for (int i = 0; i < SLOT; ++i)
+        all.data[i] = mc->mLevels[i];
+    all.data[SLOT] = 0;
+    mc->mLevels = all;
+    s_particles = new ParticleEngine(0, mc->mTextures);
 }
 
 // The game turns each texture's place in the sheet into whole pixels by cutting off the fraction. With the rows mods add,
@@ -836,17 +1126,6 @@ void (*s_toggle)(PlayerList*, boost::shared_ptr<ServerPlayer>, int);
 void Travel(PlayerList* self, boost::shared_ptr<ServerPlayer> player, int dimension)
 {
     const int from = player->mDimension;
-    const std::wstring name = player->getName();
-    if (from == HOST_ID || from == END_ID)
-        s_endSlot[name] = from;
-    if (dimension == HOST_ID || dimension == END_ID)
-    {
-        // The host remembers which chunks a player has by slot: forget them when the slot changes worlds.
-        std::map<std::wstring, int>::iterator had = s_endSlot.find(name);
-        if (had != s_endSlot.end() && had->second != dimension)
-            CGameNetworkManager::sInstance.SystemFlagClearAll(player->mConnection->getNetworkPlayer());
-        s_endSlot[name] = dimension;
-    }
     if (from == HOST_ID || dimension == HOST_ID)
         BringBunny(player, s_falling);
     s_leaving = from == HOST_ID;
@@ -930,10 +1209,15 @@ BlockPos BuildPortal(Level* level, int x, int z)
     return BlockPos(x, y, z);
 }
 
+// Whether an Aether portal is what to arrive at; the End has its own platform.
+bool IsOurs(Level* level)
+{
+    return IsAether(level) || (s_leaving && level->mDimension->getType() != DimensionType::THE_END);
+}
 void (*s_force)(PortalForcer*, boost::shared_ptr<Entity>, float, int, int);
 void Force(PortalForcer* self, boost::shared_ptr<Entity> entity, float rotation, int x, int z)
 {
-    if (!s_leaving && !IsAether(self->level))
+    if (!IsOurs(self->level))
     {
         s_force(self, entity, rotation, x, z);
         return;
@@ -968,7 +1252,7 @@ void Force(PortalForcer* self, boost::shared_ptr<Entity> entity, float rotation,
 bool (*s_findPortal)(PortalForcer*, boost::shared_ptr<Entity>, float, int, int);
 bool FindPortalFor(PortalForcer* self, boost::shared_ptr<Entity> entity, float rotation, int x, int z)
 {
-    if (!s_leaving && !IsAether(self->level))
+    if (!IsOurs(self->level))
         return s_findPortal(self, entity, rotation, x, z);
     // With nobody there that part of the world isn't loaded; for players the game sees to this itself.
     ServerChunkCache* chunks = static_cast<ServerChunkCache*>(self->level->getChunkSource());
@@ -1048,6 +1332,7 @@ extern "C" __declspec(dllexport) int PcNativeModRegister(const PcNativeRegister*
 {
     s_hostType = new DimensionType(HOST_ID, L"Aether", L"_aether");
     s_clientType = new DimensionType(HOST_ID, L"Aether", L"_aether");
+    s_drawnType = new DimensionType(3, L"Aether", L"_aether"); // (3 - id) % 3 is the index: 0, the Overworld's
     for (int i = 0; i < FRAMES; ++i)
     {
         char name[24];
@@ -1070,12 +1355,47 @@ extern "C" __declspec(dllexport) int PcNativeModRegister(const PcNativeRegister*
         {"ServerLevel::tickBlocks", (void*)&TickBlocks, &s_tickBlocks},
         {"Minecraft::setLevel", (void*)&SetLevel, &s_setLevel},
         {"ClientPacketListener::handleRespawn", (void*)&HandleRespawn, &s_handleRespawn},
-        {"ClientPacketListener::handleLogin", (void*)&HandleLogin, &s_handleLogin},
         {"ClientPacketListener::handleBlockEntityData", (void*)&HandleBlockEntity, &s_handleBlockEntity},
         {"BucketItem::emptyBucket", (void*)&EmptyBucket, &s_emptyBucket},
         {"LevelChunk::getBiome", (void*)&GetBiome, &s_getBiome},
         {"PlayerList::removePlayerFromReceiving", (void*)&RemoveReceiving, &s_removeReceiving},
         {"Minecraft::getLevel", (void*)&ClientGetLevel, &s_clientGetLevel},
+        {"Minecraft::setLocalPlayerIdx", (void*)&SetPlayer, &s_setPlayer},
+        {"Minecraft::createExtraLocalPlayer", (void*)&AddPlayer, &s_addPlayer},
+        {"Minecraft::removeLocalPlayerIdx", (void*)&RemovePlayer, &s_removePlayer},
+        {"ParticleEngine::add", (void*)&AddParticle, &s_addParticle},
+        {"ParticleEngine::tick", (void*)&TickParticles, &s_tickParticles},
+        {"ParticleEngine::setLevel", (void*)&SetParticleLevel, &s_setParticleLevel},
+        {"ParticleEngine::render", (void*)&RenderParticles, &s_renderParticles},
+        {"ParticleEngine::renderLit", (void*)&RenderLit, &s_renderLit},
+        {"UIScene_PauseMenu::_ExitWorld", (void*)&ExitWorld, &s_exitWorld},
+        {"CMinecraftApp::SignoutExitWorldThreadProc", (void*)&SignOut, &s_signOut},
+        {"_ConnectionProgressParams::_ConnectionProgressParams", (void*)&ProgressParams, &s_progressParams},
+        {"L10N::GetString(int)", (void*)&GetString, &s_getString},
+        {"ClientboundBlockUpdatePacket::ClientboundBlockUpdatePacket(Level*, BlockPos const&)", (void*)&BlockUpdate,
+         &s_blockUpdate},
+        {"ClientboundChunkBlocksUpdatePacket::ClientboundChunkBlocksUpdatePacket(int, int, arrayWithLength<short>, "
+         "unsigned char, Level*)", (void*)&BlocksUpdate, &s_blocksUpdate},
+        {"BlockRegionUpdatePacket::BlockRegionUpdatePacket(int, int, int, int, int, int, Level*, bool, std::vector<short, "
+         "std::allocator<short>> const*)", (void*)&RegionUpdate, &s_regionUpdate},
+        {"LevelRenderer::getGlobalIndexForChunk(int, int, int, Level*)", (void*)&IndexForLevel, &s_indexForLevel},
+        {"LevelRenderer::getGlobalChunkCount", (void*)&ChunkCount, &s_chunkCount},
+        {"LevelRenderer::getGlobalIndexForChunk(int, int, int, int)", (void*)&IndexForId, &s_indexForId},
+        {"LevelRenderer::getGlobalChunkFlag", (void*)&GetFlag, &s_getFlag},
+        {"LevelRenderer::setGlobalChunkFlag(int, int, int, Level*, unsigned char, unsigned char)", (void*)&SetFlag,
+         &s_setFlag},
+        {"LevelRenderer::clearGlobalChunkFlag", (void*)&ClearFlag, &s_clearFlag},
+        {"LevelRenderer::getGlobalChunkFlags", (void*)&GetFlags, &s_getFlags},
+        {"LevelRenderer::setGlobalChunkFlags", (void*)&SetFlags, &s_setFlags},
+        {"LevelRenderer::incGlobalChunkRefCount", (void*)&IncRef, &s_incRef},
+        {"LevelRenderer::decGlobalChunkRefCount", (void*)&DecRef, &s_decRef},
+        {"LevelRenderer::setDirty", (void*)&SetDirty, &s_setDirty},
+        {"LevelRenderer::renderEntities", (void*)&RenderEntities, &s_renderEntities},
+        {"LevelRenderer::renderShadowEntities", (void*)&RenderShadows, &s_renderShadows},
+        {"BlockEntityRenderDispatcher::render(boost::shared_ptr<BlockEntity>, float)", (void*)&RenderBlockEntity,
+         &s_renderBlockEntity},
+        {"BlockEntityRenderDispatcher::render(boost::shared_ptr<BlockEntity>, float, int, bool)",
+         (void*)&RenderBlockEntity2, &s_renderBlockEntity2},
         {"PlayerList::toggleDimension", (void*)&Travel, &s_toggle},
         {"PortalForcer::force", (void*)&Force, &s_force},
         {"PortalForcer::findPortal", (void*)&FindPortalFor, &s_findPortal},
@@ -1106,11 +1426,13 @@ extern "C" __declspec(dllexport) int PcNativeModRegister(const PcNativeRegister*
 PC_NATIVE_MOD_RECORD
 {
     s_host = host;
+    MakeRoom();
     s_biome = new AetherBiome();
     s_puffed = SynchedEntityData::defineId<bool>(s_puffType, EntityType::SHEEP, EntityDataSerializers::BOOLEAN);
     StartMoa(host);
 #ifdef AETHER_TEST
     host->onFrame(MoaFrame, 0);
+    host->onFrame(SplitFrame, 0);
 #endif
     host->onHostTick(HostTick, 0);
     host->onMessage(OnMessage, 0);

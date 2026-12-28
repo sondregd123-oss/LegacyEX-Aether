@@ -1128,6 +1128,115 @@ void MoaTravels(const boost::shared_ptr<ServerPlayer>& p, int t)
     }
 }
 
+// AETHER_TEST=w: two players on one screen, one of them in the End while the other is in the Aether.
+void SplitFrame(void*) // the players' side, on its own thread
+{
+    static int done = 0;
+    const int t = s_worldTicks;
+    Minecraft* mc = Minecraft::GetInstance();
+    const char* mode = getenv("AETHER_TEST");
+    static bool was = false;
+    if (mode != 0 && mode[0] == 'w' && was && gMinecraftServer == 0 && mc->mLevel == 0)
+    {
+        was = false;
+        Check("back at the menu, no world is left behind", mc->mLevels[0] == 0 && mc->mLevels[1] == 0 && mc->mLevels[2] == 0 && mc->mLevels[SLOT] == 0);
+    }
+    if (mode == 0 || mode[0] != 'w' || mc->mPlayer == 0)
+        return;
+    was = was || mc->mLevels[SLOT] != 0;
+    if ((done == 0 && t >= 60) || (done == 2 && t >= 715))
+    {
+        ++done;
+        gProfile->RequestSignInUI(false, true, true, false, true, Minecraft::InGame_SignInReturned, mc, 1);
+    }
+    if (done == 1 && t >= 560)
+    {
+        ++done;
+        mc->removeLocalPlayerIdx(1);
+        gProfile->SignOutUser(1);
+    }
+}
+int WorldOf(int i) // what the player's game says, and what it draws for them
+{
+    Minecraft* mc = Minecraft::GetInstance();
+    const boost::shared_ptr<MultiplayerLocalPlayer> me = mc->mLocalPlayers[i];
+    if (me == 0 || me->mLevel == 0 || me->mLevel != gLevelRenderer->mLevels[i] || mc->getLevel(me->mDimension) != me->mLevel)
+        return 99;
+    return IsAether(me->mLevel) ? HOST_ID : me->mLevel->mDimension->getType()->getId();
+}
+void TestSplit(const boost::shared_ptr<ServerPlayer>& p, int t)
+{
+    const std::vector<boost::shared_ptr<ServerPlayer> >& all = *gMinecraftServer->getPlayers()->getPlayers();
+    const boost::shared_ptr<ServerPlayer> q = all.size() > 1 ? all[1] : boost::shared_ptr<ServerPlayer>();
+    Minecraft* mc = Minecraft::GetInstance();
+    char text[160];
+    const struct { int at, first, second; } moves[] = {{170, HOST_ID, END_ID}, {300, HOST_ID, HOST_ID}, {430, END_ID, HOST_ID}, {600, HOST_ID, 99}, {810, 0, HOST_ID}};
+    static BlockPos put[2];
+    if (t == 160)
+        Check("a second player joins", q != 0 && WorldOf(1) == 0);
+    for (int i = 0; i < 5; ++i)
+    {
+        const boost::shared_ptr<ServerPlayer> who[2] = {p, q};
+        const int to[2] = {moves[i].first, moves[i].second};
+        for (int n = 0; n < 2; ++n)
+        {
+            if (who[n] == 0)
+                continue;
+            if (t == moves[i].at && who[n]->mDimension != to[n])
+                who[n]->changeDimension(to[n]);
+            if (t == moves[i].at + 90)
+            {
+                put[n] = BlockPos((int)floor(who[n]->mX) + 2, (int)floor(who[n]->mY) + 3, (int)floor(who[n]->mZ) + n);
+                who[n]->mLevel->setBlockAndUpdate(put[n], (n == 0 ? Blocks::gold_block : Blocks::diamond_block)->defaultBlockState());
+            }
+        }
+        if (t == moves[i].at + 110)
+        {
+            for (int n = 0; n < 2; ++n)
+                if (who[n] != 0 && mc->mLocalPlayers[n] != 0)
+                {
+                    const boost::shared_ptr<MultiplayerLocalPlayer> me = mc->mLocalPlayers[n];
+                    snprintf(text, sizeof(text), "player %d: host %.0f %.0f %.0f %s, screen %.0f %.0f %.0f, put %d %d %d, host block %d, screen block %d", n, who[n]->mX, who[n]->mY, who[n]->mZ,
+                             who[n]->isAlive() ? "alive" : "dead", me->mX, me->mY, me->mZ, put[n].x, put[n].y, put[n].z, Block::getId(who[n]->mLevel->getBlock(put[n])), Block::getId(me->mLevel->getBlock(put[n])));
+                    Log(text);
+                }
+            int seen[2] = {-1, -1}, solid[2] = {0, 0}, same[2] = {0, 0};
+            for (int n = 0; n < 2; ++n)
+            {
+                const boost::shared_ptr<MultiplayerLocalPlayer> me = mc->mLocalPlayers[n];
+                if (who[n] == 0 || me == 0)
+                    continue;
+                seen[n] = me->mLevel->getBlock(put[n]) == (n == 0 ? Blocks::gold_block : Blocks::diamond_block);
+                for (int x = -24; x < 24; ++x)
+                    for (int z = -24; z < 24; ++z)
+                        for (int y = -10; y < 10; ++y)
+                        {
+                            const BlockPos at((int)who[n]->mX + x, (int)who[n]->mY + y, (int)who[n]->mZ + z);
+                            Block* block = who[n]->mLevel->getBlock(at);
+                            solid[n] += block != Blocks::air;
+                            Block* shown = me->mLevel->getBlock(at);
+                            same[n] += block == shown;
+                            if (block != shown && 48 * 48 * 20 - same[n] > 0 && n < 2)
+                            {
+                                snprintf(text, sizeof(text), "player %d differs at %d %d %d: host %d, screen %d", n, at.x, at.y, at.z, Block::getId(block), Block::getId(shown));
+                                Log(text);
+                            }
+                        }
+            }
+            snprintf(text, sizeof(text), "worlds %d and %d: shown %d and %d, new block %d and %d, solid %d and %d", to[0], to[1], WorldOf(0), WorldOf(1),
+                     seen[0], seen[1], solid[0], solid[1]);
+            Check(text, WorldOf(0) == to[0] && WorldOf(1) == to[1] && seen[0] == 1 && seen[1] == (to[1] == 99 ? -1 : 1) && same[0] == 48 * 48 * 20
+                            && solid[0] > 0 && (to[1] == 99 || (same[1] == 48 * 48 * 20 && solid[1] > 0)));
+        }
+    }
+    if (t == 590)
+        Check("the second player leaves from the Aether", q == 0 && mc->mLocalPlayers[1] == 0);
+    if (t == 800)
+        Check("and comes back into it", q != 0 && q->mDimension == HOST_ID && WorldOf(1) == HOST_ID && WorldOf(0) == HOST_ID);
+    if (t == 930) // leave the game with both in it
+        p->changeDimension(HOST_ID);
+}
+
 void TestTick()
 {
     if (gMinecraftServer == 0 || gMinecraftServer->getPlayers()->getPlayers()->empty())
@@ -1149,6 +1258,8 @@ void TestTick()
         MoaTravels(p, t);
         return;
     }
+    if (mode != 0 && mode[0] == 'w')
+        return TestSplit(p, t);
     if (mode != 0 && mode[0] == 'e')
         return ShowDungeon(p, t);
     if (mode != 0 && mode[0] == '4')
@@ -1230,6 +1341,31 @@ void TestTick()
         }
         // the other worlds, through the End's place in the player's game and back
         const struct { int at, go; } trips[] = {{130, 0}, {230, END_ID}, {340, 0}, {440, -1}, {550, 0}, {650, HOST_ID}};
+        if (t == 335) // in the End, after the Aether: the player's game has both, each in its own place
+        {
+            Minecraft* mc = Minecraft::GetInstance();
+            MultiPlayerLevel *end = mc->mLevels[END_SLOT], *aether = mc->mLevels[SLOT];
+            Check("the End and the Aether exist side by side", end != 0 && !IsAether(end) && IsAether(aether)
+                      && mc->getLevel(END_ID) == end && mc->getLevel(HOST_ID) == aether);
+            std::set<int> drawn, sent;
+            int asked = 0;
+            for (int x = -64; x < 64; ++x)
+                for (int z = -64; z < 64; ++z)
+                {
+                    for (int y = 0; y < 16; ++y, ++asked)
+                    {
+                        drawn.insert(LevelRenderer::getGlobalIndexForChunk(x * 16, y * 16, z * 16, aether));
+                        drawn.insert(1 << 30 | LevelRenderer::getGlobalIndexForChunk(x * 16, y * 16, z * 16, end));
+                    }
+                    sent.insert(ServerPlayer::getFlagIndexForChunk(ChunkPos(x, z), HOST_ID));
+                    sent.insert(ServerPlayer::getFlagIndexForChunk(ChunkPos(x, z), END_ID));
+                }
+            const int edge = LevelRenderer::getGlobalIndexForChunk(-320 * 16, 0, -320 * 16, mc->mLevels[0]);
+            char text[160];
+            snprintf(text, sizeof(text), "chunk numbers: %u drawn, %u sent, Aether up to %d, a Massive world from %d", (unsigned int)drawn.size(),
+                     (unsigned int)sent.size(), StripIndex(1023, 255, 1023), edge);
+            Check(text, drawn.size() == 2u * asked && drawn.count(-1) == 0 && sent.size() == 2u * 128 * 128 && StripIndex(1023, 255, 1023) < edge);
+        }
         for (int i = 0; i < 6; ++i)
         {
             if (t == trips[i].at - 5 && (trips[i].go == -1 || p->mDimension == -1))
