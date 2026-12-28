@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the mod into OUT. Needs the SDK folder
+# Builds the test mod into OUT. Needs the SDK folder
 # made from the game you play (PcGameBuild.h, libpcgame.a) and headers of the same source.
 #   SDK=<native-sdk folder> SRC=<matching repo root> [OUT=dist/game] [EXTRA=-DAETHER_TEST] sh build.sh
 set -e

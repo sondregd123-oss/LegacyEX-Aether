@@ -207,6 +207,43 @@ save('aerbunny_spawn_egg', sprite(['', '       oo', '      oppo', '     oppppo',
                                    '     oppwpo', '      oooo'],
                                   {'o': (140, 112, 96, 255), 'p': (240, 232, 218, 255), 'w': (236, 178, 182, 255)}))
 
+# The moa: the beak is the front half of the head and of the jaw below it.
+BEAK = [(238, 196, 92), (228, 184, 80), (246, 206, 106)]
+for name, shades, dark in (('blue_moa', [(112, 160, 222), (102, 150, 212), (124, 170, 230)], [(78, 118, 180), (70, 108, 168)]),
+                           ('white_moa', [(244, 244, 248), (232, 234, 240), (250, 250, 252)], [(206, 210, 222), (196, 202, 214)]),
+                           ('black_moa', [(58, 56, 66), (50, 48, 58), (66, 64, 74)], [(34, 32, 42), (28, 26, 36)])):
+    moa = sheet(name, [(0, 0, 22, 13, shades), (22, 0, 8, 11, BEAK), (30, 0, 14, 6, dark), (44, 0, 8, 8, shades), (52, 0, 10, 12, dark),
+                       (0, 13, 24, 12, shades), (24, 13, 24, 9, shades), (8, 17, 4, 4, BEAK),
+                       (4, 21, 12, 4, BEAK), (32, 17, 8, 4, BEAK), (28, 21, 12, 1, BEAK)])
+    moa[22][2] = moa[22][17] = (250, 250, 250, 255)
+    moa[22][3] = moa[22][16] = (150, 30, 40, 255)
+    save(name, moa)
+for name, seat, strap in (('moa_saddle', [(150, 92, 50), (138, 84, 44)], [(92, 56, 30)]),
+                          ('black_moa_saddle', [(120, 60, 130), (108, 52, 118)], [(70, 34, 80)])):
+    save(name, sheet(name, [(16, 7, 6, 4, seat), (0, 9, 16, 1, strap)]))
+EGG = ['', '', '      ooo', '     opppo', '    oppsppo', '    oppppso', '   opspppppo', '   oppppsppo', '   opppppppo',
+       '   osppspppo', '    opppppo', '     ooooo']
+for name, p, s, o in (('blue_moa_egg', (119, 119, 255), (90, 90, 210), (60, 60, 150)),
+                      ('white_moa_egg', (250, 250, 250), (206, 206, 214), (140, 140, 150)),
+                      ('black_moa_egg', (52, 52, 56), (84, 84, 92), (20, 20, 24))):
+    save(name, sprite(EGG, {'p': p + (255,), 's': s + (255,), 'o': o + (255,)}))
+STONE = [(156, 158, 150), (146, 148, 140), (166, 168, 160)]
+for name in ('incubator_side', 'incubator_top', 'incubator_bottom'):
+    px = noise(name, STONE)
+    for y in range(N):
+        for x in range(N):
+            if 0 in (x, y) or 15 in (x, y):
+                px[y][x] = (112, 114, 108, 255)
+            elif name == 'incubator_top' and 3 <= x <= 12 and 3 <= y <= 12:
+                px[y][x] = ((222, 190, 96) if (x * 7 + y * 5) % 4 else (196, 162, 74)) + (255,)
+            elif name == 'incubator_side' and 5 <= x <= 10 and 6 <= y <= 11:
+                px[y][x] = ((250, 214, 96) if 6 <= x <= 9 and 7 <= y <= 10 else (84, 82, 78)) + (255,)
+    save(name, px)
+save('moa_spawn_egg', sprite(['', '       oo', '      oppo', '     oppppo', '     owpppo', '    oppppwpo', '    oppppppo',
+                              '   oppwppppwo', '   oppppppppo', '   opppwppppo', '   owppppppwo', '    oppppppo',
+                              '     oppwpo', '      oooo'],
+                             {'o': (58, 92, 150, 255), 'p': (124, 170, 230, 255), 'w': (238, 196, 92, 255)}))
+
 # The portal's swirl: aether_portal is the first of 16 pictures, shown for two ticks each.
 for f in range(16):
     px = []
@@ -224,3 +261,31 @@ for f in range(16):
             row.append((int(70 + v * v * 170), int(130 + v * 110), int(205 + v * 50), int(150 + v * 90)))
         px.append(row)
     save('aether_portal' + ('_%02d' % f if f else ''), px)
+
+CARVED = [(112, 116, 124), (104, 108, 116), (120, 124, 132)]
+carved = noise('carved', CARVED)
+for i in range(N): # a frame, and a square cut into the middle
+    for x, y, c in ((i, 0, 136), (0, i, 136), (i, 15, 78), (15, i, 78)):
+        carved[y][x] = (c, c + 4, c + 12, 255)
+    if 4 <= i <= 11:
+        for x, y, c in ((i, 4, 78), (4, i, 78), (i, 11, 136), (11, i, 136)):
+            carved[y][x] = (c, c + 4, c + 12, 255)
+save('carved_stone', carved)
+lit = [row[:] for row in carved]
+for y in range(6, 10):
+    for x in range(6, 10):
+        lit[y][x] = (150, 225, 255, 255) if 6 < x < 9 and 6 < y < 9 else (70, 150, 215, 255)
+save('sentry_stone', lit)
+save('mossy_holystone', spots('moss', stone, [(110, 160, 110), (128, 178, 122)], 9))
+def sentry(name, eye):
+    px = sheet(name, [(8, 0, 16, 8, CARVED), (0, 8, 32, 8, CARVED)])
+    for y in range(10, 14):
+        for x in range(10, 14):
+            px[y][x] = eye + (255,)
+    save(name, px)
+sentry('sentry', (50, 54, 62))
+sentry('sentry_lit', (120, 215, 255))
+save('sentry_spawn_egg', sprite(['', '       oo', '      oppo', '     oppppo', '     owpppo', '    oppppwpo', '    oppppppo',
+                                 '   oppwppppwo', '   oppppppppo', '   opppwppppo', '   owppppppwo', '    oppppppo',
+                                 '     oppwpo', '      oooo'],
+                                {'o': (52, 56, 66, 255), 'p': (112, 116, 124, 255), 'w': (120, 215, 255, 255)}))

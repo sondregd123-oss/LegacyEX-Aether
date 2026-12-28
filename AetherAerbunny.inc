@@ -326,6 +326,19 @@ void BunnyFleeGoal::tick()
 
 // ---- it goes where its player goes
 
+// A world without players does not clear away who left it. Coming back there, an animal would be taken for a copy and lost.
+boost::shared_ptr<Entity> SendTo(const boost::shared_ptr<Entity>& entity, int dimension)
+{
+    ServerLevel* to = gMinecraftServer->getLevel(dimension);
+    if (to->entitiesByUuid.count(entity->getUUID()) != 0)
+    {
+        const boost::shared_ptr<Entity> old = to->entitiesByUuid.at(entity->getUUID());
+        if (old->mRemoved)
+            to->removeEntityImmediately(old);
+    }
+    return entity->changeDimension(dimension);
+}
+
 struct Follower
 {
     boost::shared_ptr<Aerbunny> bunny;
@@ -355,7 +368,7 @@ void MoveFollowers(bool& leaving, bool& falling)
             continue;
         leaving = f.bunny->mDimension == HOST_ID;
         falling = f.falling;
-        const boost::shared_ptr<Entity> there = f.bunny->changeDimension(f.player->mDimension);
+        const boost::shared_ptr<Entity> there = SendTo(f.bunny, f.player->mDimension);
         leaving = falling = false;
         if (!there)
             continue;

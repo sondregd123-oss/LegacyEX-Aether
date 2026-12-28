@@ -29,6 +29,14 @@ public:
         mGoalSelector.addGoal(7, new RandomLookAroundGoal(this), true);
     }
     virtual float Steering() { return 0.625f; }
+    virtual float Flying() { return 0.25f; } // of that, in the air
+    virtual void RiderJump()
+    {
+        if (!mOnGround)
+            return;
+        mYd = 1.8;
+        mHasImpulse = true;
+    }
     virtual unsigned long long GetType() { return s_phygType; }
     virtual bool isFood(const not_null_ptr<ItemInstance>& item) { return item->getItem() == s_blueBerry; }
     virtual boost::shared_ptr<AgableMob> getBreedOffspring(boost::shared_ptr<AgableMob>)
@@ -36,6 +44,21 @@ public:
         return boost::shared_ptr<Phyg>(new Phyg(mLevel));
     }
     virtual void thunderHit(const LightningBolt* bolt) { Animal::thunderHit(bolt); } // no zombie pigman
+    // the saddle itself only goes on the game's own pigs: a mod's animal has a type of its own
+    virtual bool mobInteract(const boost::shared_ptr<Player>& player, InteractionHand::EInteractionHand hand)
+    {
+        const not_null_ptr<ItemInstance> item = player->getItemInHand(hand);
+        if (item->getItem() != Items::saddle || hasSaddle() || isBaby())
+            return Pig::mobInteract(player, hand);
+        if (!mLevel->mIsClientSide)
+        {
+            setSaddle(true);
+            playSound(SoundEvents::PIG_SADDLE, 0.5f, 1.0f);
+            if (!player->mAbilities.mInstabuild)
+                item->shrink(1);
+        }
+        return true;
+    }
     virtual void dropAllDeathLoot(bool byPlayer, int looting, const DamageSource* source)
     {
         Pig::dropAllDeathLoot(byPlayer, looting, source);
@@ -75,14 +98,11 @@ public:
         mYBodyRot = mYHeadRot = mYRot;
         mMaxUpStep = 1.0f;
         const float speed = static_cast<float>(getAttribute(SharedMonsterAttributes::MOVEMENT_SPEED)->getValue()) * Steering();
-        mFlyingSpeed = speed * 0.25f;
+        mFlyingSpeed = speed * Flying();
         if (isControlledByLocalInstance())
         {
-            if (rider->mJumping && mOnGround)
-            {
-                mYd = 1.8;
-                mHasImpulse = true;
-            }
+            if (rider->mJumping)
+                RiderJump();
             setSpeed(speed);
             LivingEntity::travel(rider->mXxa * 0.5f, up, rider->mZza > 0.0f ? rider->mZza : rider->mZza * 0.25f);
         }
@@ -526,6 +546,7 @@ template <class T> void SpawnGroup(Level* level, int x, int z, int wanted)
 // The game spawns animals in the Overworld only. shortcut: at most 20 animals around the players, topped up in time;
 // the Aether also puts groups in new chunks.
 void SpawnBunnies(Level* level, int x, int z);
+void SpawnMoas(Level* level, int x, int z);
 void SpawnAnimals()
 {
     ServerLevel* level = gMinecraftServer != 0 ? gMinecraftServer->getLevel(HOST_ID) : 0;
@@ -540,15 +561,17 @@ void SpawnAnimals()
         const BlockPos column(Mth::floor(player->mX + cosf(turn) * far), 0, Mth::floor(player->mZ + sinf(turn) * far));
         if (!level->hasChunkAt(column) || level->getBlock(level->getHeightmapPos(column).below()) != s_grass)
             continue;
-        const int roll = level->mRandom->nextInt(45); // their weights in skyroot_forest.json
+        const int roll = level->mRandom->nextInt(53); // their weights in skyroot_forest.json
         if (roll < 10)
             SpawnGroup<Phyg>(level, column.x, column.z, 3 + level->mRandom->nextInt(2));
         else if (roll < 22)
             SpawnGroup<FlyingCow>(level, column.x, column.z, 2 + level->mRandom->nextInt(4));
         else if (roll < 34)
             SpawnGroup<Sheepuff>(level, column.x, column.z, 3 + level->mRandom->nextInt(2));
-        else
+        else if (roll < 45)
             SpawnBunnies(level, column.x, column.z);
+        else
+            SpawnMoas(level, column.x, column.z);
         return;
     }
 }

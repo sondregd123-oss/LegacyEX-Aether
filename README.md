@@ -1,8 +1,8 @@
 # Aether for LegacyEX
 
 An early, unofficial fan port of [The Aether](https://github.com/The-Aether-Team/The-Aether) to
-[LegacyEX](https://github.com/Xymifun/LegacyEX-PC) on Windows. It adds a fourth world of floating islands, with
-its own animals, tools and recipes.
+[LegacyEX](https://github.com/6finality/LegacyEX) on Windows. It adds a fourth world of floating islands, with
+its own animals, dungeons, tools and recipes.
 
 ![The Aether portal on an island](screenshot.png)
 
@@ -36,34 +36,45 @@ Build a glowstone frame shaped like a Nether portal, use a water bucket inside i
 
 - The portal: works like a Nether portal, for players, animals and items
 - Floating islands, made with the terrain formula of The Aether for 1.21.1, under a lilac sky
-- Falling off an island drops you back into the Overworld
+- Falling off an island drops you back into the Overworld, together with the animal you are riding
 - Aether grass and dirt, holystone, icestone, quicksoil
 - Skyroot, golden oak and crystal trees, saplings, flowers, berry bushes, golden amber
-- Cold, blue and golden clouds, waterfalls and lakes
+- Cold, blue and golden clouds, wide clouds below the islands, waterfalls and lakes
+- Bronze dungeons (see below)
 - Ambrosium, zanite and gravitite ore
 - Survival: planks, sticks, torches, recipes, and swords, pickaxes, axes, shovels and hoes of skyroot, holystone, zanite
   and gravitite
 
 ### Animals
 
-All of them follow blue berries and breed with them. Each has a spawn egg in Creative.
+Each has a spawn egg in Creative. All but the moa follow blue berries and breed with them.
 
 - **Phyg** and **flying cow**: they glide. Put a saddle on one and hold jump to fly. Flying cows give milk.
 - **Sheepuff**: puffs up after eating Aether grass twice, then floats down and gives more wool.
 - **Aerbunny**: right-click it to wear it on your head. You fall slowly, and holding jump makes small hops in the air.
+- **Moa**: a big gliding bird, blue, white or black. Wild ones cannot be tamed, but they lay eggs. Put an egg in an
+  **incubator** (8 holystone around an ambrosium torch) with ambrosium torches as fuel. Feed the baby blue berries three
+  times when it is hungry, then saddle it. Press jump in the air to fly higher: 3, 4 or 8 times, by colour.
+
+### Bronze dungeons
+
+Rooms inside the bigger islands, with chests, joined by hallways, and a tunnel out through the side. Look for low broken
+stone walls on the grass: most dungeons have them above. Some floor blocks are traps that call a **sentry**, which hops
+at you and blows up. In a world from an older version, dungeons are only in places nobody has been yet.
 
 ## What is missing
 
-- The moa, the Aether's monsters, dungeons and bosses
+- The Slider: the boss room is there, but nothing guards it yet
+- Silver and gold dungeons, chest mimics, and the Aether's other monsters
 - The Altar: for now a furnace turns gravitite ore into enchanted gravitite
-- Armour, accessories and the biggest clouds
+- Armour, accessories, darts and other loot
 - In split screen, one player cannot be in the End while another is in the Aether
 
 ## Which game version
 
 | Aether | LegacyEX |
 |---|---|
-| 0.3, 0.3.1, 0.8 | The [`v0.1.2` release of 6finality/LegacyEX](https://github.com/6finality/LegacyEX/releases/tag/v0.1.2), exported 27 December 2026 (build `d7890ed5776b`) |
+| 0.3, 0.3.1, 0.8, 0.10 | The [`v0.1.2` release of 6finality/LegacyEX](https://github.com/6finality/LegacyEX/releases/tag/v0.1.2), exported 27 December 2026 (build `d7890ed5776b`) |
 
 You can find your build in the game's `BUILD.txt`. The DLL only loads in the game version it was built for, and other
 builds of LegacyEX have not been tested. After a game update it may need building again.
@@ -71,13 +82,13 @@ builds of LegacyEX have not been tested. After a game update it may need buildin
 ## Building
 
 You need the Android NDK's clang, a MinGW-w64 GCC, and the LegacyEX source and native SDK of the exact game version.
-Version 0.8 was built from LegacyEX commit `b58942f`. The variables are explained at the top of [build.sh](build.sh).
+Version 0.10 was built from LegacyEX commit `b58942f`. The variables are explained at the top of [build.sh](build.sh).
 
 ## Credits and license
 
-The Aether was made by The Aether Team. The terrain, generation, blocks, tools, recipes and animals here follow the source code of their
+The Aether was made by The Aether Team. The terrain, generation, dungeon placement, blocks, tools, recipes and animals here follow the source code of their
 1.21.1 version, which is under the [LGPL-3.0](LICENSE-AETHER-CODE.txt). This port is under the [GPL-3.0](LICENSE).
 
-None of their textures, models or sounds are used. The textures here are simple placeholders made for this port.
+None of their textures, models, sounds or room designs are used; the dungeon rooms here are this port's own. The textures here are simple placeholders made for this port.
 
 This project is not made or approved by The Aether Team, the LegacyEX developers, Mojang or Microsoft.

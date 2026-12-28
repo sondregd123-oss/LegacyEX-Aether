@@ -198,6 +198,14 @@ bool PlaceSpring(Level* level, Random& random, const BlockPos& pos)
 bool PlaceLake(Level* level, Random& random, const BlockPos& corner)
 {
     static LakeFeature lake(Blocks::water);
+    int top = corner.y;
+    while (top > 5 && level->isEmptyBlock(BlockPos(corner.x, top, corner.z)))
+        --top;
+    for (int x = 0; x < 16; ++x) // not into a dungeon
+        for (int z = 0; z < 16; ++z)
+            for (int y = top - 5; y <= top + 4; ++y)
+                if (y >= 0 && IsDungeon(level->getBlock(BlockPos(corner.x + x, y, corner.z + z))))
+                    return false;
     if (corner.y <= 4 || !lake.place(level, random, corner.offset(8, 0, 8)))
         return false;
     for (int x = 0; x < 16; ++x)

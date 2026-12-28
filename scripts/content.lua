@@ -9,6 +9,8 @@ content.recipe{result = "ambrosium_torch", count = 4, group = "misc", pattern = 
                key = {A = "ambrosium_shard", ["/"] = stick}}
 content.recipe{result = "holystone_bricks", count = 4, group = "structures", pattern = {"##", "##"},
                key = {["#"] = stone}}
+content.recipe{result = "incubator", group = "structures", pattern = {"###", "#T#", "###"},
+               key = {["#"] = stone, T = "ambrosium_torch"}}
 content.recipe{result = "zanite_block", group = "structures", pattern = {"###", "###", "###"}, key = {["#"] = gem}}
 content.recipe{result = gem, count = 9, group = "misc", ingredients = {"zanite_block"}}
 

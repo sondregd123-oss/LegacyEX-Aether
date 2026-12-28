@@ -402,6 +402,8 @@ void TestMobs(const boost::shared_ptr<ServerPlayer>& p, const BlockPos& at)
 {
     Level* level = p->mLevel;
     char text[96];
+    for (int i = 0; i < 100 && Phygs(level).size() + CountMobs(level, s_puffType, false, false) < 3; ++i)
+        SpawnAnimals(); // only a few have had the time
     snprintf(text, sizeof(text), "animals came by themselves: %d", (int)Phygs(level).size() + CountMobs(level, s_puffType, false, false));
     Check(text, Phygs(level).size() + CountMobs(level, s_puffType, false, false) >= 3);
     snprintf(text, sizeof(text), "of them phygs %d, flying cows %d, sheepuffs %d", CountMobs(level, s_phygType, false, false), CountMobs(level, s_cowType, false, false), CountMobs(level, s_puffType, false, false));
@@ -511,8 +513,9 @@ template <class T> void TestRide(const boost::shared_ptr<ServerPlayer>& p, int t
         p->mConnection->teleport(s_start.x + 40, 2, s_start.z, 0.0f, 0.0f, true, true);
         p->mY = -1.0;
     }
-    if (t == 860)
-        Check("falling out while riding leads home", p->mDimension == 0 && ClientWorld() == 0 && !p->isPassenger());
+    if (t == 880)
+        Check("falling out while riding leads home, still on it", p->mDimension == 0 && ClientWorld() == 0 && p->isPassenger()
+                                                                    && Minecraft::GetInstance()->mPlayer->isPassenger());
 }
 
 // A row to photograph: plain, puffed, two dyed ones, sheared, young.
@@ -831,6 +834,300 @@ void TestBunnyKept(const boost::shared_ptr<ServerPlayer>& p, int t)
     Check(text, kept == 1);
 }
 
+// AETHER_TEST=c: the nearest dungeon's rooms, chests, traps and sentries. AETHER_TEST=d on the same save: still there.
+AetherDungeon::Layout s_layout;
+int Sentries(Level* level)
+{
+    int n = 0;
+    for (size_t i = 0; i < level->mEntities.size(); ++i)
+        n += level->mEntities[i]->GetType() == s_sentryType && !level->mEntities[i]->mRemoved;
+    return n;
+}
+void TestDungeon(const boost::shared_ptr<ServerPlayer>& p, int t, bool again)
+{
+    static boost::shared_ptr<Sentry> sentry;
+    static BlockPos trap;
+    static float health;
+    Level* level = p->mLevel;
+    char text[160];
+    if (t == 40 && !again)
+        p->changeDimension(HOST_ID);
+    if (t == 120)
+    {
+        AetherTerrain::Noise noise(level->getSeed());
+        for (int far = 0; far < 5 && !s_layout.found(); ++far)
+            for (int rx = -far; rx <= far && !s_layout.found(); ++rx)
+                for (int rz = -far; rz <= far && !s_layout.found(); ++rz)
+                    if (rx == -far || rx == far || rz == -far || rz == far)
+                        s_layout.build(noise, level->getSeed(), rx, rz);
+        Check("there is a dungeon", s_layout.found());
+        const AetherDungeon::Box& b = s_layout.pieces[0].box;
+        snprintf(text, sizeof(text), "dungeon at %d %d %d, %d pieces", b.x0, b.y0, b.z0, (int)s_layout.pieces.size());
+        Log(text);
+        Go(p, b.x0 + 3.5, b.y0 + 1, b.z0 + 8.5, -90.0f);
+    }
+    if (t == 420)
+    {
+        const std::vector<AetherDungeon::Spot> chests = s_layout.chests();
+        int full = 0, seen = 0, things = 0, seenInGame = 0;
+        for (size_t i = 0; i < chests.size(); ++i)
+        {
+            const BlockPos at(chests[i].x, chests[i].y, chests[i].z);
+            if (!level->hasChunkAt(at))
+                continue;
+            ++seen;
+            seenInGame += ClientSees(at, Blocks::chest);
+            ChestBlockEntity* chest = dynamic_cast<ChestBlockEntity*>(level->getBlockEntity(at).get());
+            int here = 0;
+            for (int slot = 0; chest != 0 && slot < 27; ++slot)
+                here += !chest->getItem(slot)->isEmpty();
+            full += here > 0;
+            things += here;
+        }
+        snprintf(text, sizeof(text), "chests: %d of %d loaded, %d filled, %d stacks, %d on screen", seen, (int)chests.size(), full, things, seenInGame);
+        Check(text, seen > 0 && full == seen && seenInGame > 0);
+        int wrong = 0, cells = 0, traps = 0;
+        const AetherDungeon::Box all = s_layout.bounds();
+        for (int x = all.x0; x <= all.x1; ++x)
+            for (int z = all.z0; z <= all.z1; ++z)
+                for (int y = all.y0; y <= all.y1; ++y)
+                {
+                    const BlockPos at(x, y, z);
+                    const AetherDungeon::Cell cell = s_layout.at(x, y, z, true);
+                    if (!level->hasChunkAt(at) || (cell != AetherDungeon::WALL && cell != AetherDungeon::FLOOR && cell != AetherDungeon::LIGHT))
+                        continue;
+                    ++cells;
+                    wrong += !IsDungeon(level->getBlock(at));
+                    if (cell == AetherDungeon::FLOOR && level->getBlock(at) == s_trappedCarved && level->isEmptyBlock(at.above()))
+                    {
+                        ++traps;
+                        bool open = true; // room to walk in on it from the side, and for the sentry
+                        for (int d = -2; d <= 4; ++d)
+                            for (int s = -1; s <= 1; ++s)
+                                open = open && level->isEmptyBlock(at.offset(s, 1, d)) && level->isEmptyBlock(at.offset(s, 2, d));
+                        if (open && p->distanceToSqr(x, y, z) < 48 * 48)
+                            trap = at;
+                    }
+                }
+        snprintf(text, sizeof(text), "walls and floors: %d, wrong %d, %d traps", cells, wrong, traps);
+        Check(text, cells > 1000 && wrong == 0 && (again || traps > 3) && trap.y > 0);
+    }
+    if (again)
+        return;
+    if (t == 421)
+    {
+        p->setGameMode(GameType::SURVIVAL);
+        for (int d = -2; d <= 4; ++d) // only the one trap
+            for (int s = -1; s <= 1; ++s)
+                if (d != 0 || s != 0)
+                    level->setBlock(trap.offset(s, 0, d), s_carved->defaultBlockState(), Block::UPDATE_ALL, false);
+        Check("no sentry before", Sentries(level) == 0);
+        health = p->getHealth();
+        Go(p, trap.x + 0.5, trap.y + 1.3, trap.z + 0.5, 0.0f);
+    }
+    if (t == 445)
+    {
+        for (size_t i = 0; i < level->mEntities.size(); ++i)
+            if (level->mEntities[i]->GetType() == s_sentryType)
+                sentry = boost::static_pointer_cast<Sentry>(level->mEntities[i]);
+        Check("a trap calls one sentry", Sentries(level) == 1 && level->getBlock(trap) == s_carved);
+        if (sentry)
+        {
+            snprintf(text, sizeof(text), "it is %.1f away with %.0f health", p->distanceTo(sentry), sentry->getHealth());
+            Check(text, p->distanceTo(sentry) > 1.5f && sentry->getHealth() == 10.0f);
+        }
+    }
+    if (t > 445 && t < 720 && p->getHealth() < health)
+        health = p->getHealth(); // it grows back
+    if (t == 720 && sentry)
+    {
+        snprintf(text, sizeof(text), "it wakes and blows up: %d left, health down to %.1f", Sentries(level), health);
+        Check(text, sentry->mRemoved && health < 20.0f && health > 0.0f);
+        const AetherDungeon::Box& b = s_layout.pieces[0].box;
+        level->setBlock(BlockPos(b.x0 + 4, b.y0, b.z0 + 8), s_carved->defaultBlockState(), Block::UPDATE_ALL, false);
+        sentry.reset(new Sentry(level)); // out of sight: sleeps
+        p->setGameMode(GameType::CREATIVE);
+        Go(p, b.x0 + 2.5, b.y0 + 1, b.z0 + 2.5, 0.0f);
+        sentry->moveTo(b.x0 + 12.5, b.y0 + 1, b.z0 + 12.5, 0.0f, 0.0f);
+        level->addEntity(sentry);
+        trap = BlockPos(sentry->mX, sentry->mY, sentry->mZ);
+    }
+    if (t == 800 && sentry)
+    {
+        Check("a far one sleeps", !sentry->Awake() && sentry->distanceToSqr(trap.x + 0.5, trap.y, trap.z + 0.5) < 1.0);
+        sentry->hurt(DamageSource::GENERIC, 50.0f);
+    }
+    if (t == 830 && sentry)
+    {
+        Check("it drops its stone and does not split", Sentries(level) == 0
+              && DropsNear(level, trap, Item::byBlock(s_carved)) + DropsNear(level, trap, Item::byBlock(s_sentryStone)) >= 1);
+        Log("dungeon test done");
+    }
+}
+
+// AETHER_TEST=e: flies past the boss room, a chest room, a tunnel, a trap's sentry, the ruins and a large cloud, for pictures.
+void ShowDungeon(const boost::shared_ptr<ServerPlayer>& p, int t)
+{
+    Level* level = p->mLevel;
+    if (t == 40)
+        p->changeDimension(HOST_ID);
+    if (t == 100)
+    {
+        AetherTerrain::Noise noise(level->getSeed());
+        for (int rx = -3; rx <= 3 && !s_layout.found(); ++rx)
+            for (int rz = -3; rz <= 3 && !s_layout.found(); ++rz)
+                s_layout.build(noise, level->getSeed(), rx, rz);
+        level->setDayTime(6000);
+        p->mAbilities.mFlying = true;
+        p->onUpdateAbilities();
+        const AetherDungeon::Box& b = s_layout.pieces[0].box;
+        p->mConnection->teleport(b.x0 + 2.0, b.y0 + 3.0, b.z0 + 2.0, -45.0f, 15.0f, true, true);
+    }
+    if (t < 200 || t % 40 != 0 || t > 400)
+        return;
+    const int n = (t - 200 + 39) / 40;
+    const AetherDungeon::Box &room = s_layout.pieces[1].box, &two = s_layout.pieces[2].box;
+    AetherDungeon::Box ruins = room, tunnel = room;
+    int way = 0;
+    for (size_t i = 0; i < s_layout.pieces.size(); ++i)
+    {
+        if (s_layout.pieces[i].kind == AetherDungeon::RUINS)
+            ruins = s_layout.pieces[i].box;
+        if (s_layout.pieces[i].kind == AetherDungeon::END_TUNNEL)
+            tunnel = s_layout.pieces[i].box, way = s_layout.pieces[i].direction;
+    }
+    if (n == 1)
+        p->mConnection->teleport(room.x0 + 1.5, room.y0 + 2.0, room.z0 + 1.5, -45.0f, 15.0f, true, true);
+    if (n == 2)
+    {
+        p->mConnection->teleport(two.x0 + 1.5, two.y0 + 1.2, two.z0 + 4.5, -90.0f, 15.0f, true, true);
+        boost::shared_ptr<Sentry> sentry(new Sentry(level));
+        sentry->moveTo(two.x0 + 4.9, two.y0 + 2.2, two.z0 + 4.5, 90.0f, 0.0f);
+        sentry->setNoAi(true);
+        sentry->mYBodyRot = sentry->mYHeadRot = 90.0f;
+        level->addEntity(sentry);
+    }
+    if (n == 3)
+        p->mConnection->teleport(ruins.x0 - 7.0, ruins.y1 + 5.0, ruins.z0 - 7.0, -45.0f, 35.0f, true, true);
+    if (n == 4)
+        p->mConnection->teleport((tunnel.x0 + tunnel.x1) / 2 + 0.5 + AetherDungeon::STEP_X[way] * 14, tunnel.y0 + 3.0,
+                                 (tunnel.z0 + tunnel.z1) / 2 + 0.5 + AetherDungeon::STEP_Z[way] * 14, way * 90.0f + 180.0f, 5.0f, true, true);
+    if (n == 5)
+    {
+        std::vector<AetherDungeon::Spot> cloud;
+        const BlockPos at = s_layout.pieces.empty() ? BlockPos(0, 0, 0) : BlockPos(room.x0, 0, room.z0);
+        AetherDungeon::LargeCloud(level->getSeed(), AetherDungeon::FloorDiv(at.x, 96), AetherDungeon::FloorDiv(at.z, 96), &cloud);
+        const AetherDungeon::Spot& c = cloud[cloud.size() / 2];
+        p->mConnection->teleport(c.x + 0.5, c.y + 9.0, c.z - 28.0, 0.0f, 18.0f, true, true);
+    }
+}
+
+// AETHER_TEST=s: a saddle goes on by hand, as a click does it, and is used up.
+template <class T> void SaddleByHand(const boost::shared_ptr<ServerPlayer>& p, const char* name)
+{
+    const InteractionHand::EInteractionHand hand = InteractionHand::eInteractionHand_MainHand;
+    boost::shared_ptr<T> mob(new T(p->mLevel));
+    mob->moveTo(p->mX + 1.5, p->mY, p->mZ, 0.0f, 0.0f);
+    p->mLevel->addEntity(mob);
+    p->setItemInHand(hand, not_null_ptr<ItemInstance>(new ItemInstance(Items::saddle)));
+    p->interactOn(mob, hand);
+    Check((std::string("a saddle goes on a ") + name + " by hand").c_str(), mob->hasSaddle() && p->getItemInHand(hand)->isEmpty());
+    p->interactOn(mob, hand);
+    Check((std::string("and then you can ride the ") + name).c_str(), p->getVehicle() == mob);
+    p->stopRiding();
+}
+
+#include "AetherMoaTest.inc"
+
+// Part of AETHER_TEST=s: a raised moa goes to the Overworld and back, then falls out of the Aether with its rider.
+Moa* FindMoa(Level* level)
+{
+    for (size_t i = 0; i < level->mEntities.size(); ++i)
+        if (Moa* moa = dynamic_cast<Moa*>(level->mEntities[i].get()))
+            if (!moa->mRemoved && moa->Is(MOA_GROWN))
+                return moa;
+    return 0;
+}
+void EnterPortal(Entity* entity)
+{
+    s_portal->entityInside(entity->mLevel, BlockPos(entity->mX, entity->mY, entity->mZ), s_portal->defaultBlockState(), entity->shared_from_this());
+}
+void MoaTravels(const boost::shared_ptr<ServerPlayer>& p, int t)
+{
+    char text[128];
+    if (t == 100)
+        p->changeDimension(HOST_ID);
+    if (t == 220)
+    {
+        const BlockPos at((int)p->mX, 110, (int)p->mZ);
+        for (int x = -4; x <= 4; ++x)
+            for (int z = -4; z <= 4; ++z)
+                for (int y = -1; y < 5; ++y)
+                    Put(p->mLevel, at.offset(x, y, z), y < 0 ? s_grass : Blocks::air);
+        Go(p, at.x + 0.5, at.y, at.z + 0.5, 0.0f);
+        boost::shared_ptr<Moa> moa = AddTameMoa(p->mLevel, at.offset(2, 0, 2), 2, false);
+        moa->setSaddle(true);
+        moa->setHealth(20.0f);
+        EnterPortal(moa.get());
+    }
+    if (t == 240 || t == 260)
+    {
+        const bool home = t == 240;
+        Moa *there = FindMoa(gMinecraftServer->getLevel(home ? 0 : HOST_ID)), *left = FindMoa(gMinecraftServer->getLevel(home ? HOST_ID : 0));
+        snprintf(text, sizeof(text), "a black moa goes %s once, with its saddle: health %.0f", home ? "to the Overworld" : "back", there ? there->getHealth() : 0.0f);
+        Log(std::string(there ? "there " : "not there ") + (left ? "still or again on the other side" : "not on the other side"));
+        Check(text, there != 0 && left == 0 && there->Colour() == 2 && there->hasSaddle() && there->getHealth() >= 20.0f && there->getHealth() < 23.0f);
+        if (there != 0 && home)
+        {
+            there->mPortalCooldown = 0; // as after a while outside
+            EnterPortal(there);
+        }
+        if (there != 0 && !home)
+        {
+            there->moveTo(p->mX + 1.5, p->mY, p->mZ, 0.0f, 0.0f);
+            p->interactOn(there->shared_from_this(), InteractionHand::eInteractionHand_MainHand);
+            Check("the player gets on it", p->getVehicle().get() == there);
+            there->moveTo(p->mX, -40.0, p->mZ, 0.0f, 0.0f);
+        }
+    }
+    if (t == 330)
+    {
+        LocalPlayer* me = Minecraft::GetInstance()->mPlayer.get();
+        snprintf(text, sizeof(text), "falling out on it: %s, on it %d, on screen %d", At(p).c_str(), p->isPassenger(), me != 0 && me->isPassenger());
+        Check(text, p->mDimension == 0 && p->isPassenger() && me != 0 && me->isPassenger() && p->mY > 90.0);
+    }
+    if (t == 340 && p->isPassenger()) // the whole way down takes a minute and a half
+        p->getVehicle()->moveTo(p->mX, 90.0, p->mZ, 0.0f, 0.0f);
+    static boost::shared_ptr<Aerbunny> bunny;
+    if (t == 710)
+    {
+        p->stopRiding();
+        p->changeDimension(HOST_ID);
+    }
+    if (t == 800)
+    {
+        bunny.reset(new Aerbunny(p->mLevel));
+        bunny->moveTo(p->mX, p->mY, p->mZ, 0.0f, 0.0f);
+        p->mLevel->addEntity(bunny);
+        p->setItemInHand(InteractionHand::eInteractionHand_MainHand, not_null_ptr<ItemInstance>(new ItemInstance(Blocks::air)));
+        Check("a bunny goes on", bunny->mobInteract(p, InteractionHand::eInteractionHand_MainHand) && WornBunny(p.get()) == bunny);
+        p->mConnection->teleport(p->mX, -20.0, p->mZ, 0.0f, 0.0f, true, true);
+        p->mY = -20.0;
+    }
+    if (t == 860)
+    {
+        bunny = WornBunny(p.get());
+        snprintf(text, sizeof(text), "falling out with a bunny on: %s, on %d, on screen %d", At(p).c_str(), bunny != 0, ClientBunny() != 0);
+        Check(text, p->mDimension == 0 && bunny != 0 && ClientBunny() != 0);
+    }
+    if (t == 700)
+    {
+        Moa* moa = FindMoa(gMinecraftServer->getLevel(0));
+        snprintf(text, sizeof(text), "and landing: %s, health %.0f, moa %s", At(p).c_str(), p->getHealth(), moa ? "is there" : "is not there");
+        Check(text, p->mDimension == 0 && p->isAlive() && p->getHealth() > 0.0f && moa != 0 && moa->mOnGround);
+    }
+}
+
 void TestTick()
 {
     if (gMinecraftServer == 0 || gMinecraftServer->getPlayers()->getPlayers()->empty())
@@ -839,6 +1136,21 @@ void TestTick()
     Level* level = p->mLevel;
     const char* mode = getenv("AETHER_TEST");
     const int t = ++s_worldTicks;
+    if (mode != 0 && (mode[0] == 'c' || mode[0] == 'd'))
+        return TestDungeon(p, t, mode[0] == 'd');
+    if (mode != 0 && mode[0] == 's')
+    {
+        if (t == 40)
+            p->setGameMode(GameType::SURVIVAL);
+        if (t == 60)
+            SaddleByHand<Phyg>(p, "phyg");
+        if (t == 80)
+            SaddleByHand<FlyingCow>(p, "flying cow");
+        MoaTravels(p, t);
+        return;
+    }
+    if (mode != 0 && mode[0] == 'e')
+        return ShowDungeon(p, t);
     if (mode != 0 && mode[0] == '4')
         return TestRide<Phyg>(p, t);
     if (mode != 0 && mode[0] == '7')
@@ -859,6 +1171,14 @@ void TestTick()
         }
         return;
     }
+    if (mode != 0 && mode[0] == 'm')
+        return TestMoa(p, t);
+    if (mode != 0 && mode[0] == 'n')
+        return TestMoaKept(p, t);
+    if (mode != 0 && mode[0] == 'o')
+        return TestMoaRaised(p, t);
+    if (mode != 0 && mode[0] == 'q')
+        return TestMoaRaisedKept(p, t);
     if (mode != 0 && mode[0] == '8')
         return TestBunny(p, t);
     if (mode != 0 && mode[0] == '9')

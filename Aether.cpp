@@ -41,6 +41,13 @@
 #include "game/core/Mth.hpp"
 #include "game/item/Inventory.hpp"
 #include "game/core/Pig.hpp"
+#include "game/core/Slime.hpp"
+#include "game/core/DamageSource.hpp"
+#include "game/core/Explosion.hpp"
+#include "game/client/render/SlimeModel.hpp"
+#include "game/client/render/ParticleType.hpp"
+#include "game/world/block/ChestBlock.hpp"
+#include "game/world/block/ChestBlockEntity.hpp"
 #include "game/core/Sheep.hpp"
 #include "game/client/render/SheepModel.hpp"
 #include "game/client/render/SheepFurModel.hpp"
@@ -68,6 +75,20 @@
 #include "game/ui/EntityTooltipDataHolder.hpp"
 #include "game/entity/ai/TemptGoal.hpp"
 #include "game/entity/ai/LookControl.hpp"
+#include "game/world/block/BlockPathTypes.hpp"
+#include "game/ui/FurnaceMenu.hpp"
+#include "game/world/block/FurnaceBlockEntity.hpp"
+#include "game/world/block/BaseEntityBlock.hpp"
+#include "game/world/block/BooleanProperty.hpp"
+#include "game/ui/UIScene_FurnaceMenu.hpp"
+#include "game/ui/LocalMenuContainer.hpp"
+#include "game/item/Containers.hpp"
+#include "game/core/ConsoleUIController.hpp"
+#include "game/core/CConsoleMinecraftApp.hpp"
+#include "game/network/ClientboundContainerOpenPacket.hpp"
+#include "game/core/Slot.hpp"
+#include "game/ui/BlockTooltipDataHolder.hpp"
+#include "game/world/generation/MultiPlayerGameMode.hpp"
 #include "game/entity/ai/MoveControl.hpp"
 #include "game/entity/ai/PathNavigation.hpp"
 #include "game/entity/ai/RandomStrollGoal.hpp"
@@ -148,6 +169,7 @@
 #include "game/world/generation/PlayerList.hpp"
 
 #include "AetherTerrain.hpp"
+#include "AetherDungeon.hpp"
 
 #ifdef AETHER_TEST
 #include "game/entity/mob/ItemEntity.hpp"
@@ -201,6 +223,8 @@ void Log(const std::string& text)
 #include "AetherTools.inc"
 #include "AetherMobs.inc"
 #include "AetherAerbunny.inc"
+#include "AetherMoa.inc"
+#include "AetherStructures.inc"
 #include "AetherFeatures.inc"
 
 // ---- the islands
@@ -208,7 +232,7 @@ void Log(const std::string& text)
 class AetherSource : public ChunkGenerator
 {
 public:
-    explicit AetherSource(Level* level) : m_level(level), m_noise(level->getSeed()) { mLevelSize = WORLD_CHUNKS; }
+    explicit AetherSource(Level* level) : m_level(level), m_noise(level->getSeed()), m_structures(level->getSeed(), m_noise) { mLevelSize = WORLD_CHUNKS; }
 
     virtual LevelChunk* createChunk(int chunkX, int chunkZ)
     {
@@ -235,6 +259,7 @@ public:
                 }
             }
         PlaceClouds(m_level->getSeed(), chunkX, chunkZ, ground, &primer);
+        m_structures.place(chunkX, chunkZ, ground, &primer);
         LevelChunk* chunk = new LevelChunk(m_level, &primer, chunkX, chunkZ);
         arrayWithLength<unsigned char> biomes = chunk->getBiomes();
         for (unsigned int i = 0; i < biomes.length; ++i)
@@ -253,6 +278,7 @@ public:
         random.setSeed((chunkX * a + chunkZ * b) ^ m_level->getSeed());
         const BlockPos middle(chunkX * 16 + 8, 0, chunkZ * 16 + 8);
         Decorate(m_level, random, middle, m_noise.biome(middle.x + 8, middle.z + 8));
+        m_structures.placeChests(m_level, random, chunkX, chunkZ);
         FallingBlock::fallInstantly = false;
 #ifdef AETHER_TEST
         s_decorateMs += clock() - started;
@@ -271,6 +297,7 @@ public:
 private:
     Level* m_level;
     AetherTerrain::Noise m_noise;
+    Structures m_structures;
 };
 
 // Colours from worldgen/biome/skyroot_*.json. The chunks still say plains, which every version of the game knows.
@@ -727,7 +754,7 @@ void MoveTravellers()
         if (going[i]->mRemoved)
             continue;
         s_leaving = IsAether(going[i]->mLevel);
-        going[i]->changeDimension(s_leaving ? 0 : HOST_ID);
+        SendTo(going[i], s_leaving ? 0 : HOST_ID);
         s_leaving = false;
     }
 }
@@ -918,6 +945,7 @@ void Force(PortalForcer* self, boost::shared_ptr<Entity> entity, float rotation,
     z = z < -most ? -most : z > most ? most : z;
     if (s_falling) // as in the Aether: out of the sky, right below
     {
+        self->level->getChunk(x >> 4, z >> 4); // an animal put where nothing is loaded is lost
         entity->moveTo(x + 0.5, 254.0, z + 0.5, entity->mYRot, entity->mXRot);
         return;
     }
@@ -951,6 +979,14 @@ bool FindPortalFor(PortalForcer* self, boost::shared_ptr<Entity> entity, float r
     return true;
 }
 
+struct Fallen
+{
+    boost::shared_ptr<Entity> mount;
+    boost::shared_ptr<ServerPlayer> player;
+    int when;
+};
+std::vector<Fallen> s_fallen;
+
 void DropHome()
 {
     if (gMinecraftServer == 0 || gMinecraftServer->getPlayers() == 0)
@@ -960,10 +996,33 @@ void DropHome()
     {
         if (players[i]->mDimension != HOST_ID || players[i]->mY > 0.0 || !players[i]->isAlive())
             continue;
+        const boost::shared_ptr<Entity> mount = players[i]->getVehicle();
         players[i]->stopRiding();
         s_falling = true;
         players[i]->changeDimension(0);
+        if (dynamic_cast<Phyg*>(mount.get()) != 0) // or any other of the Aether's mounts
+        {
+            s_leaving = true;
+            const Fallen next = {SendTo(mount, 0), players[i], s_ticks + 20};
+            s_leaving = false;
+            if (next.mount)
+                s_fallen.push_back(next);
+        }
         s_falling = false;
+    }
+    for (size_t i = 0; i < s_fallen.size(); ++i)
+    {
+        const Fallen f = s_fallen[i];
+        if (s_ticks < f.when) // the player's game has to load the world first
+            continue;
+        s_fallen.erase(s_fallen.begin() + i--);
+        if (f.mount->mRemoved || f.player->hasDisconnected() || !f.player->isAlive() || f.player->mOnGround
+            || f.player->mLevel != f.mount->mLevel)
+            continue;
+        f.mount->moveTo(f.player->mX, f.player->mY, f.player->mZ, f.player->mYRot, 0.0f);
+        f.mount->mXd = f.mount->mYd = f.mount->mZd = 0.0;
+        f.player->mFallDistance = 0.0f;
+        f.player->startRiding(f.mount);
     }
 }
 
@@ -1039,6 +1098,8 @@ extern "C" __declspec(dllexport) int PcNativeModRegister(const PcNativeRegister*
     RegisterTools<MATERIALS * KINDS>(reg);
     RegisterMobs(reg);
     RegisterBunny(reg);
+    RegisterStructures(reg); // new blocks go last: worlds remember the order
+    RegisterMoa(reg);
     return 0;
 }
 
@@ -1047,6 +1108,10 @@ PC_NATIVE_MOD_RECORD
     s_host = host;
     s_biome = new AetherBiome();
     s_puffed = SynchedEntityData::defineId<bool>(s_puffType, EntityType::SHEEP, EntityDataSerializers::BOOLEAN);
+    StartMoa(host);
+#ifdef AETHER_TEST
+    host->onFrame(MoaFrame, 0);
+#endif
     host->onHostTick(HostTick, 0);
     host->onMessage(OnMessage, 0);
     return 0;
