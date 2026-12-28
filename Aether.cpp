@@ -5,6 +5,7 @@
 // shortcut: two players on one screen cannot be in the End and the Aether at once; needs a fourth client slot.
 #include "PcGameBuild.h"
 #include "platform/pc/PcNativeMod.h"
+#include "platform/pc/PcUpdate114.hpp"
 
 #include <math.h>
 #include <stdlib.h>
@@ -21,6 +22,7 @@
 #include "game/client/render/LevelRenderer.hpp"
 #include "game/client/render/NetherPortalParticle.hpp"
 #include "game/client/render/Texture.hpp"
+#include "game/client/render/ItemInHandRenderer.hpp"
 #include "game/client/render/TextureAtlas.hpp"
 #include "game/client/render/TextureAtlasSprite.hpp"
 #include "game/client/audio/SoundType.hpp"
@@ -29,6 +31,7 @@
 #include "game/core/Direction.hpp"
 #include "game/core/EntityType.hpp"
 #include "game/core/ByteBuffer.hpp"
+#include "game/core/GlStateManager.hpp"
 #include "game/core/Gui.hpp"
 #include "game/core/Minecraft.hpp"
 #include "game/core/PortalForcer.hpp"
@@ -93,6 +96,8 @@
 
 extern int gChunkDimensionBases[4];
 extern LevelRenderer* gLevelRenderer;
+
+extern "C" __declspec(dllimport) unsigned long GetCurrentThreadId(); // windows.h clashes with the game's own names
 
 namespace
 {
@@ -342,6 +347,15 @@ Biome* GetBiome(LevelChunk* self, const BlockPos& pos, BiomeSource* source)
 
 // ---- the world in the player's game
 
+// The server's thread may still be reading a world the player's game has let go of (it sends chunks straight into it), so
+// that world is kept until the next swap or until the player leaves the game.
+MultiPlayerLevel* s_oldLevel;
+void DeleteOldLevel()
+{
+    delete s_oldLevel;
+    s_oldLevel = 0;
+}
+
 void MakeRoom(bool forAether)
 {
     Minecraft* mc = Minecraft::GetInstance();
@@ -350,27 +364,33 @@ void MakeRoom(bool forAether)
         return;
     mc->mGameRenderer->DisableUpdateThread(0);
     old->setSavedDataStorage(0);
-    delete old;
     mc->mLevels[END_SLOT] = 0;
+    DeleteOldLevel();
+    s_oldLevel = old;
     memset(gLevelRenderer->mGlobalChunkFlags + gChunkDimensionBases[END_SLOT], 0,
            gChunkDimensionBases[END_SLOT + 1] - gChunkDimensionBases[END_SLOT]);
     mc->mGameRenderer->EnableUpdateThread(0);
 }
 
 // Asked by the host's side for the world its chunks and changes belong to.
+unsigned long s_clientThread;
 MultiPlayerLevel* (*s_clientGetLevel)(Minecraft*, int);
 MultiPlayerLevel* ClientGetLevel(Minecraft* self, int id)
 {
-    if (id != HOST_ID)
+    if (id != HOST_ID && id != END_ID)
         return s_clientGetLevel(self, id);
+    // the player's own thread, entering the Aether, asks for it by the End's number
+    const bool aether = id == HOST_ID || (s_makeClientAether && GetCurrentThreadId() == s_clientThread);
     MultiPlayerLevel* level = self->mLevels[END_SLOT];
-    return IsAether(level) ? level : 0;
+    return level != 0 && IsAether(level) == aether ? level : 0;
 }
 
 void (*s_setLevel)(Minecraft*, MultiPlayerLevel*, int, boost::shared_ptr<Player>, bool, bool);
 void SetLevel(Minecraft* self, MultiPlayerLevel* level, int dimension, boost::shared_ptr<Player> player, bool save,
               bool signedOut)
 {
+    if (level == 0)
+        DeleteOldLevel();
     s_storingLevel = true;
     s_setLevel(self, level, dimension, player, save, signedOut);
     s_storingLevel = false;
@@ -384,6 +404,7 @@ void HandleRespawn(ClientPacketListener* self, boost::shared_ptr<ClientboundResp
         packet->m_dimension = END_ID;
     if (packet->m_dimension == END_ID)
         MakeRoom(aether);
+    s_clientThread = GetCurrentThreadId();
     s_makeClientAether = aether;
     s_handleRespawn(self, packet);
     s_makeClientAether = false;
@@ -395,6 +416,7 @@ void HandleLogin(ClientPacketListener* self, boost::shared_ptr<ClientboundLoginP
     const bool aether = packet->mGameMode == HOST_ID; // the field is the dimension
     if (aether)
         packet->mGameMode = END_ID;
+    s_clientThread = GetCurrentThreadId();
     s_makeClientAether = aether;
     s_handleLogin(self, packet);
     s_makeClientAether = false;
@@ -420,6 +442,40 @@ void AddModSprites(TextureAtlas* self)
         it->second->mV0 += 0.00001f;
         it->second->mV1 += 0.00001f;
     }
+}
+
+// Item icons are shapes made once for the sheets' own height (39 and 18 rows; 34 and 17 without the 1.14 update). In the
+// taller sheets mods make, they reach into the texture below: squeeze them back. Set from scratch, so two mods can do it.
+struct Icon { float u, v, scale; } s_icon = {0.0f, 0.0f, 0.0f}; // scale 0: not drawing one
+unsigned long long (*s_renderItem3D)(ItemInHandRenderer*, Tesselator*, float, float, float, float, int, int, float,
+                                     ItemInHandRenderer::eItemRenderMode);
+unsigned long long RenderItem3D(ItemInHandRenderer* self, Tesselator* t, float u0, float v0, float u1, float v1, int width,
+                                int height, float depth, ItemInHandRenderer::eItemRenderMode mode)
+{
+    const bool blocks = mode == ItemInHandRenderer::ITEM_RENDER_MODE_NONE || mode == ItemInHandRenderer::ITEM_RENDER_MODE_GUI;
+    const bool items = mode == ItemInHandRenderer::ITEM_RENDER_MODE_3D || mode == ItemInHandRenderer::ITEM_RENDER_MODE_FLAT;
+    if ((blocks || items) && height > 0)
+    {
+        const int rows = PcUpdate114Enabled() ? (blocks ? 39 : 18) : (blocks ? 34 : 17);
+        s_icon.u = u0;
+        s_icon.v = v0;
+        s_icon.scale = rows * (width / 16) / (float)height;
+    }
+    const unsigned long long result = s_renderItem3D(self, t, u0, v0, u1, v1, width, height, depth, mode);
+    s_icon.scale = 0.0f;
+    return result;
+}
+
+void (*s_callList)(int);
+void CallList(int list)
+{
+    if (s_icon.scale != 0.0f) // between the game's own translate and the shape, in the texture matrix
+    {
+        GlStateManager::loadIdentity();
+        GlStateManager::translatef(s_icon.u, s_icon.v, 0.0f);
+        GlStateManager::scalef(1.0f, s_icon.scale, 1.0f);
+    }
+    s_callList(list);
 }
 
 // ---- the portal
@@ -839,6 +895,8 @@ extern "C" __declspec(dllexport) int PcNativeModRegister(const PcNativeRegister*
         {"Gui::renderPortalOverlay", (void*)&PortalOverlay, &s_overlay},
         {"NetherPortalParticle::Provider::createParticle", (void*)&PortalParticle, &s_portalParticle},
         {"TextureAtlas::AddModSprites", (void*)&AddModSprites, &s_addModSprites},
+        {"ItemInHandRenderer::renderItem3D", (void*)&RenderItem3D, &s_renderItem3D},
+        {"GlStateManager::callList", (void*)&CallList, &s_callList},
         {"Bush::mayPlaceOn", (void*)&MayPlaceOn, &s_mayPlaceOn},
         {"PickaxeItem::canDestroySpecial", (void*)&CanMine, &s_canMine},
     };

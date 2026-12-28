@@ -53,14 +53,14 @@ Build a glowstone frame shaped like a Nether portal, use a water bucket inside i
 
 | Aether | LegacyEX |
 |---|---|
-| 0.3 | The `v0.1.2` release as updated on 27 December 2026 (content version `27f5a6a254fd9736`) |
+| 0.3, 0.3.1 | The `v0.1.2` release as updated on 27 December 2026 (content version `27f5a6a254fd9736`) |
 
 The DLL only loads in the game version it was built for. After a game update it may need building again.
 
 ## Building
 
 You need the Android NDK's clang, a MinGW-w64 GCC, and the LegacyEX source and native SDK of the exact game version.
-Version 0.3 was built from LegacyEX commit `b58942f`. The variables are explained at the top of [build.sh](build.sh).
+Version 0.3.1 was built from LegacyEX commit `b58942f`. The variables are explained at the top of [build.sh](build.sh).
 
 ## Credits and license
 
