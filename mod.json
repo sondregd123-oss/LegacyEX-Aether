@@ -1,0 +1,8 @@
+{
+  "id": "aether",
+  "name": "Aether",
+  "version": "0.3",
+  "description": "Early version: a glowstone portal lit with water leads to the Aether islands. Use test worlds only.",
+  "side": "both",
+  "api": 2
+}
