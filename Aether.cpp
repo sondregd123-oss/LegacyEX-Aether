@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "game/client/audio/SoundEngine.hpp"
 #include "game/client/audio/SoundEvents.hpp"
 #include "game/client/render/GameRenderer.hpp"
 #include "game/client/render/LevelRenderer.hpp"
@@ -77,6 +78,15 @@
 #include "game/ui/EntityTooltipDataHolder.hpp"
 #include "game/entity/ai/TemptGoal.hpp"
 #include "game/entity/ai/LookControl.hpp"
+#include "game/entity/mob/PathfinderMob.hpp"
+#include "game/entity/mob/EntityEvent.hpp"
+#include "game/server/ServerBossEvent.hpp"
+#include "game/core/LockCode.hpp"
+#include "game/core/Difficulty.hpp"
+#include "game/network/ClientboundChatPacket.hpp"
+#ifdef AETHER_TEST
+#include "game/core/BossHealthOverlay.hpp"
+#endif
 #include "game/world/block/BlockPathTypes.hpp"
 #include "game/ui/FurnaceMenu.hpp"
 #include "game/world/block/FurnaceBlockEntity.hpp"
@@ -224,12 +234,14 @@ void Log(const std::string& text)
         s_host->log(text.c_str());
 }
 
+#include "AetherSounds.inc"
 #include "AetherBlocks.inc"
 #include "AetherTools.inc"
 #include "AetherMobs.inc"
 #include "AetherAerbunny.inc"
 #include "AetherMoa.inc"
 #include "AetherStructures.inc"
+#include "AetherSlider.inc"
 #include "AetherFeatures.inc"
 
 // ---- the islands
@@ -517,6 +529,16 @@ struct AsGround
 };
 boost::shared_ptr<MultiplayerLocalPlayer> (*s_addPlayer)(Minecraft*, int, const std::wstring&, int, int, ClientPacketListener*,
                                                          MultiPlayerLevel*, int, int);
+// A player who joins on the same screen shares the saved data of another world here. The game looks for its own three
+// only, and with just the Aether loaded there is none of them.
+SavedDataStorage* (*s_savedData)(Level*);
+SavedDataStorage* StorageOf(Level* self)
+{
+    if (self == 0)
+        self = Minecraft::GetInstance()->mLevels[SLOT];
+    return s_savedData(self);
+}
+
 boost::shared_ptr<MultiplayerLocalPlayer> AddPlayer(Minecraft* self, int i, const std::wstring& name, int user, int dimension,
                                                     ClientPacketListener* connection, MultiPlayerLevel* level, int type, int game)
 {
@@ -1330,13 +1352,14 @@ void HostTick(void*)
 
 extern "C" __declspec(dllexport) int PcNativeModRegister(const PcNativeRegister* reg)
 {
+    RegisterSounds(reg);
     s_hostType = new DimensionType(HOST_ID, L"Aether", L"_aether");
     s_clientType = new DimensionType(HOST_ID, L"Aether", L"_aether");
     s_drawnType = new DimensionType(3, L"Aether", L"_aether"); // (3 - id) % 3 is the index: 0, the Overworld's
     for (int i = 0; i < FRAMES; ++i)
     {
-        char name[24];
-        snprintf(name, sizeof(name), i == 0 ? "aether_portal" : "aether_portal_%02d", i);
+        char name[48];
+        snprintf(name, sizeof(name), i == 0 ? "blocks/portal/aether_portal" : "blocks/portal/aether_portal_%02d", i);
         s_frameSprites[i] = reg->addTexture(PC_NATIVE_ATLAS_BLOCKS, name);
     }
     s_portalSprite = s_frameSprites[0].c_str();
@@ -1361,6 +1384,7 @@ extern "C" __declspec(dllexport) int PcNativeModRegister(const PcNativeRegister*
         {"PlayerList::removePlayerFromReceiving", (void*)&RemoveReceiving, &s_removeReceiving},
         {"Minecraft::getLevel", (void*)&ClientGetLevel, &s_clientGetLevel},
         {"Minecraft::setLocalPlayerIdx", (void*)&SetPlayer, &s_setPlayer},
+        {"Level::getSavedDataStorage", (void*)&StorageOf, &s_savedData},
         {"Minecraft::createExtraLocalPlayer", (void*)&AddPlayer, &s_addPlayer},
         {"Minecraft::removeLocalPlayerIdx", (void*)&RemovePlayer, &s_removePlayer},
         {"ParticleEngine::add", (void*)&AddParticle, &s_addParticle},
@@ -1368,6 +1392,10 @@ extern "C" __declspec(dllexport) int PcNativeModRegister(const PcNativeRegister*
         {"ParticleEngine::setLevel", (void*)&SetParticleLevel, &s_setParticleLevel},
         {"ParticleEngine::render", (void*)&RenderParticles, &s_renderParticles},
         {"ParticleEngine::renderLit", (void*)&RenderLit, &s_renderLit},
+        {"SoundEngine::play", (void*)&Play, &s_play},
+        {"SoundEngine::playMusicUpdate", (void*)&MusicUpdate, &s_musicUpdate},
+        {"PcResolvePath[abi:cxx11]", (void*)&ResolvePath, &s_resolvePath},
+        {"SoundEngine::OpenStreamThreadProc", (void*)&OpenMusic, &s_openMusic},
         {"UIScene_PauseMenu::_ExitWorld", (void*)&ExitWorld, &s_exitWorld},
         {"CMinecraftApp::SignoutExitWorldThreadProc", (void*)&SignOut, &s_signOut},
         {"_ConnectionProgressParams::_ConnectionProgressParams", (void*)&ProgressParams, &s_progressParams},
@@ -1409,6 +1437,7 @@ extern "C" __declspec(dllexport) int PcNativeModRegister(const PcNativeRegister*
         {"PickaxeItem::canDestroySpecial", (void*)&CanMine, &s_canMine},
         {"DiggerItem::getDestroySpeed", (void*)&DigSpeed, &s_digSpeed},
         {"HoeItem::useOn", (void*)&Till, &s_till},
+        {"ServerPlayer::openContainer", (void*)&OpenContainer, &s_openContainer},
     };
     for (size_t i = 0; i < sizeof(hooks) / sizeof(hooks[0]); ++i)
         if (!reg->hookFunction(hooks[i].name, hooks[i].replacement, static_cast<void**>(hooks[i].original)))
@@ -1420,6 +1449,7 @@ extern "C" __declspec(dllexport) int PcNativeModRegister(const PcNativeRegister*
     RegisterBunny(reg);
     RegisterStructures(reg); // new blocks go last: worlds remember the order
     RegisterMoa(reg);
+    RegisterSlider(reg);
     return 0;
 }
 
@@ -1430,6 +1460,7 @@ PC_NATIVE_MOD_RECORD
     s_biome = new AetherBiome();
     s_puffed = SynchedEntityData::defineId<bool>(s_puffType, EntityType::SHEEP, EntityDataSerializers::BOOLEAN);
     StartMoa(host);
+    StartSlider();
 #ifdef AETHER_TEST
     host->onFrame(MoaFrame, 0);
     host->onFrame(SplitFrame, 0);

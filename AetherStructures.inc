@@ -2,11 +2,15 @@
 // Sentry.java and the bronze loot tables, LGPL-3.0). Where they go is in AetherDungeon.hpp. Part of Aether.cpp.
 
 Block *s_carved, *s_sentryStone, *s_trappedCarved, *s_trappedSentry, *s_mossy;
+Block *s_lockedCarved, *s_lockedSentry, *s_bossDoorway; // the boss room's, from AetherSlider.inc
+void PlaceSlider(Level* level, const BlockPos& corner);
+void LockChest(ChestBlockEntity* chest);
 unsigned long long s_sentryType = 0;
 
 bool IsDungeon(Block* block)
 {
-    return block == s_carved || block == s_sentryStone || block == s_trappedCarved || block == s_trappedSentry;
+    return block == s_carved || block == s_sentryStone || block == s_trappedCarved || block == s_trappedSentry
+           || block == s_lockedCarved || block == s_lockedSentry;
 }
 
 // Asleep until a player has been close for a second; then it hops at them and blows up.
@@ -69,7 +73,7 @@ public:
     using MobRenderer::bindTexture;
     virtual bool bindTexture(boost::shared_ptr<Entity>& entity)
     {
-        BindPicture(this, static_cast<Sentry*>(entity.get())->Awake() ? "sentry_lit.png" : "sentry.png");
+        BindPicture(this, static_cast<Sentry*>(entity.get())->Awake() ? "entity/sentry/sentry_lit.png" : "entity/sentry/sentry.png");
         return true;
     }
     virtual const ResourceLocation* getTextureLocation(boost::shared_ptr<Entity>&) { return 0; }
@@ -126,9 +130,10 @@ void* MakeSentryEgg(int) { return (new SpawnEgg<Sentry>())->setIconName(s_itemSp
 
 void RegisterStructures(const PcNativeRegister* reg)
 {
-    static const char* const textures[] = {"carved_stone", "sentry_stone", "mossy_holystone"};
+    static const char* const textures[] = {
+        "blocks/dungeon/carved_stone", "blocks/dungeon/sentry_stone", "blocks/ground/mossy_holystone"};
     for (int i = 0; i < 3; ++i)
-        s_blockSprites[textures[i]] = reg->addTexture(PC_NATIVE_ATLAS_BLOCKS, textures[i]);
+        AddPicture(reg, PC_NATIVE_ATLAS_BLOCKS, textures[i]);
     reg->addBlock("carved_stone", "Carved Stone", PC_NATIVE_TAB_BUILDING, MakeCarved);
     reg->addBlock("sentry_stone", "Sentry Stone", PC_NATIVE_TAB_BUILDING, MakeSentryStone);
     reg->addBlock("trapped_carved_stone", "Trapped Carved Stone", PC_NATIVE_TAB_BUILDING, MakeTrappedCarved);
@@ -172,6 +177,7 @@ void PlaceLootChest(Level* level, Random& random, const BlockPos& pos, bool rewa
     Item *torch = Item::byBlock(s_torch), *planks = Item::byBlock(s_planks), *skyroot = s_tools[SKYROOT][PICKAXE];
     if (reward)
     {
+        LockChest(chest);
         const Loot good[] = {{s_zaniteGemstone, 3, 1, 2}, {s_goldenAmber, 3, 1, 1}, {Items::saddle, 1, 1, 1},
                              {Item::byBlock(s_sentryStone), 1, 1, 1}, {Item::byBlock(s_carved), 1, 1, 1}};
         const Loot more[] = {{Items::arrow, 2, 1, 1}, {Item::byBlock(s_sentryStone), 1, 1, 1}};
@@ -272,10 +278,16 @@ public:
         for (int rx = first(chunkX); rx <= last(chunkX); ++rx)
             for (int rz = first(chunkZ); rz <= last(chunkZ); ++rz)
             {
-                const std::vector<AetherDungeon::Spot> chests = region(rx, rz).dungeon.chests();
+                const AetherDungeon::Layout& dungeon = region(rx, rz).dungeon;
+                const std::vector<AetherDungeon::Spot> chests = dungeon.chests();
                 for (size_t i = 0; i < chests.size(); ++i)
                     if (AetherDungeon::FloorDiv(chests[i].x, 16) == chunkX && AetherDungeon::FloorDiv(chests[i].z, 16) == chunkZ)
+                    {
                         PlaceLootChest(level, random, BlockPos(chests[i].x, chests[i].y, chests[i].z), i == 0);
+                        const AetherDungeon::Box& room = dungeon.pieces[0].box; // it is one whole chunk
+                        if (i == 0)
+                            PlaceSlider(level, BlockPos(room.x0, room.y0, room.z0));
+                    }
             }
     }
 
@@ -286,15 +298,20 @@ private:
     Block* blockFor(const AetherDungeon::Layout& dungeon, AetherDungeon::Cell cell, const BlockPos& at) const
     {
         const int roll = AetherDungeon::Hash(m_seed, at.x, at.y, at.z) % 1000;
-        const bool boss = dungeon.pieces[0].box.has(at.x, at.y, at.z);
+        const AetherDungeon::Box& room = dungeon.pieces[0].box;
+        const bool boss = room.has(at.x, at.y, at.z);
+        const int dx = at.x - room.x0, dz = at.z - room.z0;
+        // the slider can break the four pillars of its room; nobody breaks the rest while it lives
+        const bool pillar = (dx == 3 || dx == 12) && (dz == 3 || dz == 12) && at.y > room.y0 && at.y < room.y1;
+        Block *carved = boss && !pillar ? s_lockedCarved : s_carved, *lit = boss && !pillar ? s_lockedSentry : s_sentryStone;
         switch (cell)
         {
         case AetherDungeon::AIR: return Blocks::air;
-        case AetherDungeon::LIGHT: return s_sentryStone;
+        case AetherDungeon::LIGHT: return lit;
         case AetherDungeon::ROCK: return roll < 200 ? s_mossy : s_holystone;
-        case AetherDungeon::WALL: return roll < (boss ? 50 : 100) ? s_sentryStone : s_carved;
+        case AetherDungeon::WALL: return roll < (boss ? 50 : 100) ? lit : carved;
         case AetherDungeon::FLOOR:
-            return boss ? s_carved : roll < 130 ? s_trappedCarved : roll < 133 ? s_trappedSentry : s_carved;
+            return boss ? carved : roll < 130 ? s_trappedCarved : roll < 133 ? s_trappedSentry : s_carved;
         default: return 0;
         }
     }

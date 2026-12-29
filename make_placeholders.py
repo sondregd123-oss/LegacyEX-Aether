@@ -1,10 +1,36 @@
 # Draws the placeholder textures that are not there yet. Draw over the PNGs; this never replaces one.
 import math, os, random, struct, zlib
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'textures')
+FOLDERS = {
+    'blocks/ground': 'aether_dirt aether_grass_side aether_grass_top holystone mossy_holystone holystone_bricks icestone quicksoil',
+    'blocks/ores': 'ambrosium_ore zanite_ore gravitite_ore zanite_block enchanted_gravitite',
+    'blocks/trees': 'skyroot_log skyroot_log_top skyroot_leaves skyroot_planks skyroot_sapling golden_oak_log golden_oak_leaves golden_oak_sapling crystal_leaves crystal_fruit_leaves',
+    'blocks/plants': 'purple_flower white_flower berry_bush berry_bush_stem',
+    'blocks/clouds': 'cold_aercloud blue_aercloud golden_aercloud',
+    'blocks/dungeon': 'carved_stone sentry_stone',
+    'blocks/utility': 'ambrosium_torch incubator_bottom incubator_side incubator_top',
+    'items/materials': 'ambrosium_shard zanite_gemstone golden_amber skyroot_stick',
+    'items/food': 'blue_berry',
+    'items/moa_eggs': 'blue_moa_egg white_moa_egg black_moa_egg',
+    'items/keys': 'bronze_dungeon_key',
+    'items/spawn_eggs': 'aerbunny_spawn_egg flying_cow_spawn_egg moa_spawn_egg phyg_spawn_egg sentry_spawn_egg sheepuff_spawn_egg slider_spawn_egg',
+    'entity/aerbunny': 'aerbunny',
+    'entity/phyg': 'phyg phyg_wings',
+    'entity/flying_cow': 'flying_cow flying_cow_saddle flying_cow_wings',
+    'entity/moa': 'blue_moa white_moa black_moa moa_saddle black_moa_saddle',
+    'entity/sentry': 'sentry sentry_lit',
+    'entity/sheepuff': 'sheepuff sheepuff_wool',
+    'entity/slider': 'slider_asleep slider_asleep_critical slider_awake slider_awake_critical slider_awake_glow slider_awake_critical_glow',
+    'blocks/portal': ' '.join(['aether_portal'] + ['aether_portal_%02d' % i for i in range(1, 16)]),
+    'items/tools': ' '.join(m + '_' + k for m in ('skyroot', 'holystone', 'zanite', 'gravitite')
+                            for k in ('axe', 'hoe', 'pickaxe', 'shovel', 'sword')),
+}
+FOLDER = {name: folder for folder, names in FOLDERS.items() for name in names.split()}
 N = 16
 
 def save(name, px):
-    path = os.path.join(HERE, name + '.png')
+    path = os.path.join(HERE, FOLDER[name], name + '.png')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.exists(path):
         return
     raw = b''.join(b'\0' + b''.join(bytes(p) for p in row) for row in px)
@@ -289,3 +315,37 @@ save('sentry_spawn_egg', sprite(['', '       oo', '      oppo', '     oppppo', '
                                  '   oppwppppwo', '   oppppppppo', '   opppwppppo', '   owppppppwo', '    oppppppo',
                                  '     oppwpo', '      oooo'],
                                 {'o': (52, 56, 66, 255), 'p': (112, 116, 124, 255), 'w': (120, 215, 255, 255)}))
+
+# The slider: a stone cube of two blocks, the same face on every side of it, with an eye that lights up.
+def slider(name, eye, cracked, glow=False):
+    r, px = random.Random('slider'), [[(0, 0, 0, 0)] * 128 for _ in range(64)]
+    for left, top in ((32, 0), (64, 0), (0, 32), (32, 32), (64, 32), (96, 32)):
+        for y in range(32):
+            for x in range(32):
+                edge, d = min(x, y, 31 - x, 31 - y), abs(x - 15.5) + abs(y - 15.5)
+                colour = r.choice(CARVED)
+                if edge < 2:
+                    colour = (70, 74, 82) if edge else (136, 140, 148)
+                elif edge in (6, 7):
+                    colour = (84, 88, 96)
+                shown = d < 7 and eye is not None
+                if d < 9:
+                    colour = eye if shown else (58, 62, 70)
+                if cracked and top == 32 and (x * 3 + y * 5) % 23 < 2 and edge > 1 and d >= 9:
+                    colour, shown = eye or (48, 50, 56), eye is not None
+                if not glow or shown:
+                    px[top + y][left + x] = colour + (255,)
+    save(name, px)
+slider('slider_asleep', None, False)
+slider('slider_asleep_critical', None, True)
+slider('slider_awake', (120, 190, 235), False)
+slider('slider_awake_critical', (235, 90, 70), True)
+slider('slider_awake_glow', (60, 95, 118), False, True)
+slider('slider_awake_critical_glow', (118, 45, 35), True, True)
+save('bronze_dungeon_key', sprite(['', '', '   ooo', '  obbbo', ' obo obo', ' obo obo', '  obbbbo', '   oooobo', '       obo', '        obo',
+                                   '       oobbo', '       obobbo', '        o obo', '          oo'],
+                                  {'o': (92, 56, 28, 255), 'b': (196, 134, 74, 255)}))
+save('slider_spawn_egg', sprite(['', '       oo', '      oppo', '     oppppo', '     opwppo', '    opppppwo', '    oppppppo',
+                                 '   opwpppwppo', '   oppppppppo', '   oppppwpppo', '   opwppppppo', '    opppwppo',
+                                 '     oppppo', '      oooo'],
+                                {'o': (52, 56, 66, 255), 'p': (112, 116, 124, 255), 'w': (235, 90, 70, 255)}))

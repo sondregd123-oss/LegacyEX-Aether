@@ -78,8 +78,8 @@ public:
         if (strings > 0)
             spawnAtLocation(Items::string, strings);
     }
-    virtual const SoundEvent* getHurtSound(const DamageSource*) { return SoundEvents::RABBIT_HURT; }
-    virtual const SoundEvent* getDeathSound() { return SoundEvents::RABBIT_DEATH; }
+    virtual const SoundEvent* getHurtSound(const DamageSource*) { return s_voices[BUNNY_HURT_SOUND].event; }
+    virtual const SoundEvent* getDeathSound() { return s_voices[BUNNY_DEATH_SOUND].event; }
 
     Player* Wearer()
     {
@@ -170,7 +170,7 @@ public:
         else if (startRiding(player))
         {
             TellWearer(player);
-            playSound(SoundEvents::RABBIT_JUMP, 1.0f, (mRandom->nextFloat() - mRandom->nextFloat()) * 0.2f + 1.0f);
+            playSound(s_voices[BUNNY_LIFT_SOUND].event, 1.0f, (mRandom->nextFloat() - mRandom->nextFloat()) * 0.2f + 1.0f);
         }
         return true;
     }
@@ -441,7 +441,7 @@ public:
     using MobRenderer::bindTexture;
     virtual bool bindTexture(boost::shared_ptr<Entity>&)
     {
-        BindPicture(this, "aerbunny.png");
+        BindPicture(this, "entity/aerbunny/aerbunny.png");
         return true;
     }
     virtual Model* createModel(const ModelDefinition&) { return new AerbunnyModel(); }

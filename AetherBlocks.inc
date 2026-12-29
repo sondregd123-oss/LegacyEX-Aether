@@ -484,24 +484,34 @@ void* MakeBerry(int)
     return s_blueBerry = berry->setIconName(s_itemSprites["blue_berry"]);
 }
 
+// file is a path in textures/ without ".png"; the sprite goes by the name at its end.
+void AddPicture(const PcNativeRegister* reg, int atlas, const std::string& file)
+{
+    (atlas == PC_NATIVE_ATLAS_BLOCKS ? s_blockSprites : s_itemSprites)[file.substr(file.rfind('/') + 1)] = reg->addTexture(atlas, file.c_str());
+}
+
 void RegisterContent(const PcNativeRegister* reg)
 {
     static const char* const blockTextures[] = {
-        "aether_grass_top", "aether_grass_side", "aether_dirt",        "holystone",       "quicksoil",
-        "icestone",         "ambrosium_ore",     "zanite_ore",         "gravitite_ore",   "cold_aercloud",
-        "blue_aercloud",    "golden_aercloud",   "skyroot_log",        "skyroot_log_top", "golden_oak_log",
-        "skyroot_leaves",   "golden_oak_leaves", "crystal_leaves",     "crystal_fruit_leaves",
-        "purple_flower",    "white_flower",      "skyroot_sapling",    "golden_oak_sapling",
-        "skyroot_planks",   "holystone_bricks",  "zanite_block",       "enchanted_gravitite",
-        "ambrosium_torch",  "berry_bush",        "berry_bush_stem"};
-    static const char* const itemTextures[] = {"purple_flower",      "white_flower",    "skyroot_sapling",
-                                               "golden_oak_sapling", "ambrosium_shard", "zanite_gemstone",
-                                               "ambrosium_torch",    "berry_bush_stem", "skyroot_stick",
-                                               "golden_amber",       "blue_berry"};
+        "blocks/ground/aether_grass_top", "blocks/ground/aether_grass_side", "blocks/ground/aether_dirt",
+        "blocks/ground/holystone", "blocks/ground/quicksoil", "blocks/ground/icestone", "blocks/ores/ambrosium_ore",
+        "blocks/ores/zanite_ore", "blocks/ores/gravitite_ore", "blocks/clouds/cold_aercloud", "blocks/clouds/blue_aercloud",
+        "blocks/clouds/golden_aercloud", "blocks/trees/skyroot_log", "blocks/trees/skyroot_log_top",
+        "blocks/trees/golden_oak_log", "blocks/trees/skyroot_leaves", "blocks/trees/golden_oak_leaves",
+        "blocks/trees/crystal_leaves", "blocks/trees/crystal_fruit_leaves", "blocks/plants/purple_flower",
+        "blocks/plants/white_flower", "blocks/trees/skyroot_sapling", "blocks/trees/golden_oak_sapling",
+        "blocks/trees/skyroot_planks", "blocks/ground/holystone_bricks", "blocks/ores/zanite_block",
+        "blocks/ores/enchanted_gravitite", "blocks/utility/ambrosium_torch", "blocks/plants/berry_bush",
+        "blocks/plants/berry_bush_stem"};
+    static const char* const itemTextures[] = {
+        "blocks/plants/purple_flower", "blocks/plants/white_flower", "blocks/trees/skyroot_sapling",
+        "blocks/trees/golden_oak_sapling", "items/materials/ambrosium_shard", "items/materials/zanite_gemstone",
+        "blocks/utility/ambrosium_torch", "blocks/plants/berry_bush_stem", "items/materials/skyroot_stick",
+        "items/materials/golden_amber", "items/food/blue_berry"};
     for (size_t i = 0; i < sizeof(blockTextures) / sizeof(blockTextures[0]); ++i)
-        s_blockSprites[blockTextures[i]] = reg->addTexture(PC_NATIVE_ATLAS_BLOCKS, blockTextures[i]);
+        AddPicture(reg, PC_NATIVE_ATLAS_BLOCKS, blockTextures[i]);
     for (size_t i = 0; i < sizeof(itemTextures) / sizeof(itemTextures[0]); ++i)
-        s_itemSprites[itemTextures[i]] = reg->addTexture(PC_NATIVE_ATLAS_ITEMS, itemTextures[i]);
+        AddPicture(reg, PC_NATIVE_ATLAS_ITEMS, itemTextures[i]);
 
     static const struct
     {

@@ -63,18 +63,23 @@ Rooms inside the bigger islands, with chests, joined by hallways, and a tunnel o
 stone walls on the grass: most dungeons have them above. Some floor blocks are traps that call a **sentry**, which hops
 at you and blows up. In a world from an older version, dungeons are only in places nobody has been yet.
 
+The **Slider** sleeps on the altar in the biggest room. Only a pickaxe hurts it. The first hit wakes it and shuts the
+room, and then it slides at you, breaking pillars and blocks you place. It drops a key for the reward chest in the floor
+under the altar. If everyone leaves or dies, the room opens and it goes back to sleep. Dungeons made by an older version
+have no Slider.
+
 ## What is missing
 
-- The Slider: the boss room is there, but nothing guards it yet
 - Silver and gold dungeons, chest mimics, and the Aether's other monsters
 - The Altar: for now a furnace turns gravitite ore into enchanted gravitite
 - Armour, accessories, darts and other loot
+- The Aether's own sounds and music: the game's sounds are used instead
 
 ## Which game version
 
 | Aether | LegacyEX |
 |---|---|
-| 0.3, 0.3.1, 0.8, 0.10, 0.11 | The [`v0.1.2` release of 6finality/LegacyEX](https://github.com/6finality/LegacyEX/releases/tag/v0.1.2), exported 27 December 2026 (build `d7890ed5776b`) |
+| 0.3, 0.3.1, 0.8, 0.10, 0.11, 0.12 | The [`v0.1.2` release of 6finality/LegacyEX](https://github.com/6finality/LegacyEX/releases/tag/v0.1.2), exported 27 December 2026 (build `d7890ed5776b`) |
 
 You can find your build in the game's `BUILD.txt`. The DLL only loads in the game version it was built for, and other
 builds of LegacyEX have not been tested. After a game update it may need building again.
@@ -82,7 +87,7 @@ builds of LegacyEX have not been tested. After a game update it may need buildin
 ## Building
 
 You need the Android NDK's clang, a MinGW-w64 GCC, and the LegacyEX source and native SDK of the exact game version.
-Version 0.11 was built from LegacyEX commit `b58942f`. The variables are explained at the top of [build.sh](build.sh).
+Version 0.12 was built from LegacyEX commit `b58942f`. The variables are explained at the top of [build.sh](build.sh).
 
 ## Credits and license
 

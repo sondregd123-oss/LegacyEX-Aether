@@ -152,12 +152,12 @@ public:
         return cell;
     }
 
-    std::vector<Spot> chests() const // the first is the one on the boss room's altar
+    std::vector<Spot> chests() const // the first is the one in the floor under the boss room's altar
     {
         std::vector<Spot> found;
         if (!pieces.empty())
         {
-            const Spot spot = {pieces[0].box.x0 + 7, pieces[0].box.y0 + 2, pieces[0].box.z0 + 7};
+            const Spot spot = {pieces[0].box.x0 + 7, pieces[0].box.y0, pieces[0].box.z0 + 7};
             found.push_back(spot);
         }
         for (size_t i = 0; i < pieces.size(); ++i)
@@ -401,7 +401,7 @@ private:
             return (alongX ? edgeZ : edgeX) ? WALL : AIR;
         }
         if (dy == 0)
-            return FLOOR;
+            return p.kind == BOSS && dx == 7 && dz == 7 ? AIR : FLOOR; // the chest
         if (y == b.y1 || either(dx, 0, wide) || either(dz, 0, deep))
             return WALL;
         const int cx = dx < wide - dx ? dx : wide - dx, cz = dz < deep - dz ? dz : deep - dz; // from the nearest wall

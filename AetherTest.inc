@@ -965,6 +965,7 @@ void TestDungeon(const boost::shared_ptr<ServerPlayer>& p, int t, bool again)
     }
 }
 
+#include "AetherSliderTest.inc"
 // AETHER_TEST=e: flies past the boss room, a chest room, a tunnel, a trap's sentry, the ruins and a large cloud, for pictures.
 void ShowDungeon(const boost::shared_ptr<ServerPlayer>& p, int t)
 {
@@ -1237,6 +1238,18 @@ void TestSplit(const boost::shared_ptr<ServerPlayer>& p, int t)
         p->changeDimension(HOST_ID);
 }
 
+// AETHER_TEST=A: the sounds, one by one, and the music on the way there and back
+void TestSounds(const boost::shared_ptr<ServerPlayer>& p, int t)
+{
+    if (t == 200 || t == 700)
+        p->changeDimension(t == 200 ? HOST_ID : 0);
+    if (t < 460 || t > 560 || t % 20 != 0)
+        return;
+    const int i = (t - 460) / 20;
+    if (i < VOICES)
+        p->mLevel->playSound(boost::shared_ptr<Player>(), p->mX, p->mY, p->mZ, s_voices[i].event, SoundSource::eSoundSource_Neutral, 1.0f, 1.0f, 16.0f);
+}
+
 void TestTick()
 {
     if (gMinecraftServer == 0 || gMinecraftServer->getPlayers()->getPlayers()->empty())
@@ -1247,6 +1260,8 @@ void TestTick()
     const int t = ++s_worldTicks;
     if (mode != 0 && (mode[0] == 'c' || mode[0] == 'd'))
         return TestDungeon(p, t, mode[0] == 'd');
+    if (mode != 0 && (mode[0] == 'k' || (mode[0] >= 'u' && mode[0] <= 'z' && mode[0] != 'w')))
+        return TestSlider(p, t, mode[0]);
     if (mode != 0 && mode[0] == 's')
     {
         if (t == 40)
@@ -1260,6 +1275,8 @@ void TestTick()
     }
     if (mode != 0 && mode[0] == 'w')
         return TestSplit(p, t);
+    if (mode != 0 && mode[0] == 'A')
+        return TestSounds(p, t);
     if (mode != 0 && mode[0] == 'e')
         return ShowDungeon(p, t);
     if (mode != 0 && mode[0] == '4')

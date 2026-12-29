@@ -169,12 +169,10 @@ public:
         return Is(MOA_GROWN) && !isBaby() ? Phyg::GetInteractTooltip(held) : Animal::GetInteractTooltip(held);
     }
 
-    // The Aether team's sounds are theirs: a chicken's, deeper.
-    virtual const SoundEvent* getAmbientSound() { return SoundEvents::CHICKEN_AMBIENT; }
-    virtual const SoundEvent* getHurtSound(const DamageSource*) { return SoundEvents::CHICKEN_HURT; }
-    virtual const SoundEvent* getDeathSound() { return SoundEvents::CHICKEN_DEATH; }
+    virtual const SoundEvent* getAmbientSound() { return s_voices[MOA_SAY_SOUND].event; }
+    virtual const SoundEvent* getHurtSound(const DamageSource*) { return s_voices[MOA_HURT_SOUND].event; }
+    virtual const SoundEvent* getDeathSound() { return s_voices[MOA_DEATH_SOUND].event; }
     virtual void playStepSound(const BlockPos&, Block*) { playSound(SoundEvents::CHICKEN_STEP, 0.15f, 1.0f); }
-    virtual float getVoicePitch() { return Phyg::getVoicePitch() * 0.6f; }
 
     virtual void addAdditonalSaveData(CompoundTag* tag)
     {
@@ -277,7 +275,7 @@ public:
         Moa* moa = static_cast<Moa*>(entity.get());
         if (moa->isInvisible() || !moa->hasSaddle())
             return;
-        BindPicture(m_renderer, moa->Colour() == 2 ? "black_moa_saddle.png" : "moa_saddle.png");
+        BindPicture(m_renderer, moa->Colour() == 2 ? "entity/moa/black_moa_saddle.png" : "entity/moa/moa_saddle.png");
         m_body->render(scale, list, false);
     }
     virtual bool colorsOnDamage() { return false; }
@@ -294,7 +292,7 @@ public:
     using MobRenderer::bindTexture;
     virtual bool bindTexture(boost::shared_ptr<Entity>& entity)
     {
-        const std::string file = std::string(MOAS[static_cast<Moa*>(entity.get())->Colour()].name) + "_moa.png";
+        const std::string file = std::string("entity/moa/") + std::string(MOAS[static_cast<Moa*>(entity.get())->Colour()].name) + "_moa.png";
         BindPicture(this, file.c_str());
         return true;
     }
@@ -602,9 +600,9 @@ void RegisterMoa(const PcNativeRegister* reg)
     static const char* const faces[] = {"incubator_side", "incubator_top", "incubator_bottom"};
     for (int i = 0; i < 3; ++i)
     {
-        s_itemSprites[names[i]] = reg->addTexture(PC_NATIVE_ATLAS_ITEMS, names[i]);
+        AddPicture(reg, PC_NATIVE_ATLAS_ITEMS, std::string("items/moa_eggs/") + names[i]);
         reg->addItem(names[i], labels[i], PC_NATIVE_TAB_MISC, make[i]);
-        s_blockSprites[faces[i]] = reg->addTexture(PC_NATIVE_ATLAS_BLOCKS, faces[i]);
+        AddPicture(reg, PC_NATIVE_ATLAS_BLOCKS, std::string("blocks/utility/") + faces[i]);
     }
     reg->addBlock("incubator", "Incubator", PC_NATIVE_TAB_DECORATION, MakeIncubatorBlock);
     s_incubatorType = reg->addBlockEntity("incubator", BlockEntityType::FURNACE, MakeIncubator);

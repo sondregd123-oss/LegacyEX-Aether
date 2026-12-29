@@ -374,11 +374,11 @@ private:
 class PhygRenderer : public PigRenderer
 {
 public:
-    explicit PhygRenderer(EntityRenderDispatcher* dispatcher) : PigRenderer(dispatcher) { addLayer(new WingsLayer(this, "phyg_wings.png", 12.0f)); }
+    explicit PhygRenderer(EntityRenderDispatcher* dispatcher) : PigRenderer(dispatcher) { addLayer(new WingsLayer(this, "entity/phyg/phyg_wings.png", 12.0f)); }
     using PigRenderer::bindTexture;
     virtual bool bindTexture(boost::shared_ptr<Entity>&)
     {
-        BindPicture(this, "phyg.png");
+        BindPicture(this, "entity/phyg/phyg.png");
         return true;
     }
 };
@@ -397,7 +397,7 @@ public:
     {
         if (entity->isInvisible() || entity->isBaby() || !static_cast<FlyingCow*>(entity.get())->hasSaddle())
             return;
-        BindPicture(m_renderer, "flying_cow_saddle.png");
+        BindPicture(m_renderer, "entity/flying_cow/flying_cow_saddle.png");
         m_body->render(scale, list, false);
     }
     virtual bool colorsOnDamage() { return false; }
@@ -413,13 +413,13 @@ class FlyingCowRenderer : public CowRenderer
 public:
     explicit FlyingCowRenderer(EntityRenderDispatcher* dispatcher) : CowRenderer(dispatcher, new CowModel(), 0.7f)
     {
-        addLayer(new WingsLayer(this, "flying_cow_wings.png", 2.0f));
+        addLayer(new WingsLayer(this, "entity/flying_cow/flying_cow_wings.png", 2.0f));
         addLayer(new CowSaddleLayer(this));
     }
     using CowRenderer::bindTexture;
     virtual bool bindTexture(boost::shared_ptr<Entity>&)
     {
-        BindPicture(this, "flying_cow.png");
+        BindPicture(this, "entity/flying_cow/flying_cow.png");
         return true;
     }
 };
@@ -446,7 +446,7 @@ public:
         Sheepuff* puff = static_cast<Sheepuff*>(entity.get());
         if (puff->isSheared() || puff->isInvisible())
             return;
-        BindPicture(m_renderer, "sheepuff_wool.png");
+        BindPicture(m_renderer, "entity/sheepuff/sheepuff_wool.png");
         const arrayWithLength<const float> colour = Sheep::getColorArray(puff->getColor());
         GlStateManager::color3f(colour.data[0], colour.data[1], colour.data[2]);
         SheepFurModel& wool = puff->Puffed() ? m_puffed : m_wool;
@@ -473,7 +473,7 @@ public:
     using MobRenderer::bindTexture;
     virtual bool bindTexture(boost::shared_ptr<Entity>&)
     {
-        BindPicture(this, "sheepuff.png");
+        BindPicture(this, "entity/sheepuff/sheepuff.png");
         return true;
     }
     virtual const ResourceLocation* getTextureLocation(boost::shared_ptr<Entity>&) { return 0; }
@@ -508,7 +508,7 @@ template <class T> void AddMob(const PcNativeRegister* reg, const char* name, co
 {
     type = reg->addEntity(name, family, MakeMob<T>);
     reg->addEntityRenderer(type, renderer);
-    s_itemSprites[egg] = reg->addTexture(PC_NATIVE_ATLAS_ITEMS, egg);
+    AddPicture(reg, PC_NATIVE_ATLAS_ITEMS, std::string("items/spawn_eggs/") + egg);
     reg->addItem(egg, eggName, PC_NATIVE_TAB_MISC, makeEgg);
 }
 void* MakePhygEgg(int) { return (new SpawnEgg<Phyg>())->setIconName(s_itemSprites["phyg_spawn_egg"]); }

@@ -88,7 +88,7 @@ template <int N> void RegisterTools(const PcNativeRegister* reg)
     static const char* const kinds[KINDS] = {"Sword", "Shovel", "Pickaxe", "Axe", "Hoe"};
     const int m = (N - 1) / KINDS, k = (N - 1) % KINDS;
     const std::string id = std::string(TOOL_IDS[m]) + "_" + TOOL_KINDS[k];
-    s_itemSprites[id] = reg->addTexture(PC_NATIVE_ATLAS_ITEMS, id.c_str());
+    AddPicture(reg, PC_NATIVE_ATLAS_ITEMS, "items/tools/" + id);
     reg->addItem(id.c_str(), (std::string(materials[m]) + " " + kinds[k]).c_str(), PC_NATIVE_TAB_TOOLS, MakeTool<N - 1>);
 }
 template <> void RegisterTools<0>(const PcNativeRegister*) {}
